@@ -1,0 +1,169 @@
+---
+// administrace: prehled vsech uzivatelu a prepinani neomezeneho pristupu (jen pro admina)
+import Layout from "../layouts/Layout.astro";
+---
+<Layout title="Administrace">
+  <h1 class="text-2xl font-semibold">Administrace</h1>
+  <p class="text-muted mt-1">
+    Všichni uživatelé. „Bez limitů“ = žádný limit volání AI ani počtu témat. Admina určuje
+    proměnná <code>ADMIN_EMAILS</code> na serveru.
+  </p>
+
+  <div id="summary" class="flex flex-wrap gap-3 mt-5"></div>
+
+  <form id="grant-form" class="card p-5 mt-4 space-y-3 max-w-xl" novalidate hidden>
+    <h2 class="font-semibold">Dát přístup bez limitů</h2>
+    <div>
+      <label class="label" for="grant-email">E-mail uživatele</label>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input class="input flex-1" id="grant-email" type="email" autocomplete="off" placeholder="napr@email.cz" />
+        <button class="btn-primary" id="grant-submit">Přidat</button>
+      </div>
+    </div>
+    <p class="text-xs text-muted">
+      Uživatel nebude mít limity AI ani počtu témat. Do administrace se ale nedostane a další lidi
+      přidávat nemůže – to smíš jen ty.
+    </p>
+    <p id="grant-error" class="text-sm text-weak" role="alert"></p>
+  </form>
+  <div id="root" class="mt-4">
+    <p class="text-muted text-sm">Načítám…</p>
+  </div>
+</Layout>
+
+<script>
+  import { api } from "../lib/api.js";
+  import { esc, plural, toast } from "../lib/dom.js";
+  import { updateUser } from "../lib/auth.js";
+
+  const root = document.getElementById("root");
+  const summary = document.getElementById("summary");
+  let users = [];
+
+  function seen(u) {
+    if (u.online) return `<span class="chip bg-strong/15 text-strong">online</span>`;
+    if (!u.last_seen) return `<span class="text-muted">–</span>`;
+    return `<span class="text-muted">${new Date(u.last_seen).toLocaleString("cs-CZ")}</span>`;
+  }
+
+  function access(u) {
+    if (u.is_admin) return `<span class="chip bg-accent-soft text-accent">Admin</span>`;
+    return `<label class="inline-flex items-center gap-2 cursor-pointer">
+      <input type="checkbox" class="unlimited h-4 w-4 accent-[var(--accent)]" data-id="${u.id}" ${u.unlimited ? "checked" : ""} />
+      <span class="${u.unlimited ? "text-ink" : "text-muted"}">bez limitů</span>
+    </label>`;
+  }
+
+  function stat(value, label) {
+    return `<div class="card px-4 py-3"><div class="text-xl font-semibold">${value}</div><div class="text-xs text-muted">${label}</div></div>`;
+  }
+
+  function render() {
+    const online = users.filter((u) => u.online).length;
+    const calls = users.reduce((s, u) => s + u.ai_calls_today, 0);
+    summary.innerHTML =
+      stat(users.length, plural(users.length, "uživatel", "uživatelé", "uživatelů")) +
+      stat(online, "online teď (5 min)") +
+      stat(calls, "volání AI za 24 h");
+
+    root.innerHTML = `
+      <div class="card overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="text-left text-muted border-b border-line">
+            <tr>
+              <th class="px-3 py-2 font-medium">Uživatel</th>
+              <th class="px-3 py-2 font-medium">Registrace</th>
+              <th class="px-3 py-2 font-medium text-right">Témata</th>
+              <th class="px-3 py-2 font-medium text-right">AI za 24 h</th>
+              <th class="px-3 py-2 font-medium text-right">XP</th>
+              <th class="px-3 py-2 font-medium">Naposledy</th>
+              <th class="px-3 py-2 font-medium">Přístup</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${users.map((u) => `
+              <tr class="border-b border-line last:border-0">
+                <td class="px-3 py-2">
+                  <div class="font-medium">${esc(u.display_name)}</div>
+                  <div class="text-xs text-muted">${esc(u.email)}</div>
+                </td>
+                <td class="px-3 py-2 text-muted whitespace-nowrap">${new Date(u.created_at).toLocaleDateString("cs-CZ")}</td>
+                <td class="px-3 py-2 text-right">${u.subject_count}</td>
+                <td class="px-3 py-2 text-right">${u.ai_calls_today}</td>
+                <td class="px-3 py-2 text-right">${u.xp}</td>
+                <td class="px-3 py-2 whitespace-nowrap">${seen(u)}</td>
+                <td class="px-3 py-2 whitespace-nowrap">${access(u)}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+      <p class="text-xs text-muted mt-2">„Naposledy“ se počítá od posledního spuštění serveru (drží se v paměti).</p>`;
+
+    root.querySelectorAll(".unlimited").forEach((box) => box.addEventListener("change", toggle));
+  }
+
+  async function toggle(e) {
+    const box = e.target;
+    const id = Number(box.dataset.id);
+    box.disabled = true;
+    try {
+      const updated = await api(`/api/admin/users/${id}/unlimited`, {
+        method: "PUT",
+        body: { unlimited: box.checked },
+      });
+      users = users.map((u) => (u.id === id ? updated : u));
+      toast(`${updated.display_name}: ${updated.unlimited ? "bez limitů" : "běžné limity"}`, "success");
+      render();
+    } catch (err) {
+      box.checked = !box.checked;
+      box.disabled = false;
+      toast(err.message, "error");
+    }
+  }
+
+  const grantForm = document.getElementById("grant-form");
+  const grantEmail = document.getElementById("grant-email");
+  const grantError = document.getElementById("grant-error");
+  const grantBtn = document.getElementById("grant-submit");
+
+  grantForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    grantError.textContent = "";
+    const email = grantEmail.value.trim();
+    if (!email) {
+      grantError.textContent = "Napiš e-mail uživatele.";
+      return;
+    }
+    grantBtn.disabled = true;
+    try {
+      const updated = await api("/api/admin/unlimited", { method: "POST", body: { email } });
+      users = users.map((u) => (u.id === updated.id ? updated : u));
+      grantEmail.value = "";
+      toast(`${updated.display_name} (${updated.email}) má teď přístup bez limitů.`, "success");
+      render();
+    } catch (err) {
+      grantError.textContent = err.message;
+      toast(err.message, "error");
+    } finally {
+      grantBtn.disabled = false;
+    }
+  });
+
+  async function load() {
+    try {
+      const me = await api("/api/auth/me");
+      updateUser(me);
+      if (!me.is_admin) {
+        root.innerHTML = `<p class="text-weak">Tahle stránka je jen pro administrátora.</p>`;
+        return;
+      }
+      users = await api("/api/admin/users");
+      grantForm.hidden = false;
+      render();
+    } catch (err) {
+      root.innerHTML = `<p class="text-weak">${esc(err.message)}</p>`;
+    }
+  }
+
+  load();
+</script>

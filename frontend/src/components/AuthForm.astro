@@ -38,6 +38,7 @@ const isReg = mode === "register";
 <script>
   import { api } from "../lib/api.js";
   import { setSession } from "../lib/auth.js";
+  import { toast } from "../lib/dom.js";
 
   const form = document.getElementById("auth-form");
   const errorEl = document.getElementById("auth-error");
@@ -68,6 +69,7 @@ const isReg = mode === "register";
       location.href = nextUrl();
     } catch (err) {
       errorEl.textContent = err.message;
+      toast(err.message, "error"); // např. 429 = moc pokusů / moc nových účtů z jedné sítě
       submitBtn.disabled = false;
     }
   });

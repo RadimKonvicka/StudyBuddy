@@ -15,6 +15,7 @@ from ..documents import MIN_CHARS, TRUNCATED_MARK, DocumentError, extract_text, 
 from ..access import get_subject, get_subtopic, subtopic_out
 from ..database import get_db
 from ..deps import get_current_user
+from ..limits import check_ai_limit, check_subject_limit
 from ..models import Flashcard, Lesson, Material, Question, Quiz, Subject, Subtopic, User
 from ..schemas import (
     FlashcardOut,
@@ -140,7 +141,10 @@ def _save_subject(db: Session, user: User, title: str, level: str, plan: ai.AIPl
 @router.post("/api/subjects", response_model=SubjectOut, status_code=201)
 def create_subject(body: SubjectIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Uživatel zadá téma → AI ho rozdělí na podtémata a připraví vstupní test (pokud ho nepřeskočil)."""
-    plan = _ai_call(ai.generate_plan, body.title, body.level, entry_quiz=not body.skip_entry)
+    # nejdřív limit témat – když je plný, nespotřebuje se zbytečně volání AI
+    check_subject_limit(db, user)
+    check_ai_limit(db, user)
+    plan =_ai_call(ai.generate_plan, body.title, body.level, entry_quiz=not body.skip_entry)
     return subject_out(_save_subject(db, user, body.title, body.level, plan))
 
 
@@ -158,6 +162,9 @@ def create_subject_from_files(
     Funkce je záměrně obyčejná (ne async): čtení PDF a čekání na AI zabere čas a FastAPI takovou
     funkci spustí v samostatném vlákně, takže server mezitím obsluhuje ostatní požadavky.
     """
+    # Limity hned na začátku: odmítnutý požadavek tak ani nečte a nerozebírá soubory.
+    check_subject_limit(db, user)
+    check_ai_limit(db, user)
     settings = get_settings()
     if not files or len(files) > MAX_FILES:
         raise HTTPException(422, f"Nahraj 1 až {MAX_FILES} souborů.")
@@ -221,7 +228,8 @@ def subtopic_detail(subtopic_id: int, user: User = Depends(get_current_user), db
 @router.post("/api/subtopics/{subtopic_id}/lesson", response_model=LessonOut)
 def create_lesson(subtopic_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Vytvoří (nebo podle aktuální úrovně znovu vytvoří) výklad a kartičky k podtématu."""
-    subtopic = get_subtopic(db, subtopic_id, user)
+    subtopic = get_subtopic(db, subtopic_id, user)  # cizí podtéma → 404 a nic se nezapočítá
+    check_ai_limit(db, user)
     subject = subtopic.subject
     lesson = _ai_call(
         ai.generate_lesson,
@@ -248,7 +256,8 @@ def create_practice_quiz(
     subtopic_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
     """Procvičovací test k jednomu podtématu, obtížnost podle toho, jak ho uživatel zvládá."""
-    subtopic = get_subtopic(db, subtopic_id, user)
+    subtopic = get_subtopic(db, subtopic_id, user)  # cizí podtéma → 404 a nic se nezapočítá
+    check_ai_limit(db, user)
     subject = subtopic.subject
     previous = list(db.scalars(select(Question.text).where(Question.subtopic_id == subtopic.id)))
     questions = _ai_call(

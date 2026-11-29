@@ -55,7 +55,7 @@ import Layout from "../layouts/Layout.astro";
 
 <script>
   import { api } from "../lib/api.js";
-  import { esc } from "../lib/dom.js";
+  import { esc, toast } from "../lib/dom.js";
   import { AI_TIMEOUT, aiLoading } from "../lib/learning.js";
 
   const MAX_FILES = 5;
@@ -183,6 +183,7 @@ import Layout from "../layouts/Layout.astro";
       loading.hidden = true;
       page.hidden = false;
       errorEl.textContent = err.message;
+      toast(err.message, "error"); // např. hláška o vyčerpaném limitu AI (429)
     }
   });
 </script>

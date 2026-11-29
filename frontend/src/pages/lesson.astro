@@ -99,6 +99,7 @@ import Layout from "../layouts/Layout.astro";
       render();
       return;
     }
+    toast(message, "error");
     root.innerHTML = `
       <a href="/subject?id=${data.subject_id}" class="text-sm text-muted hover:text-ink">← ${esc(data.subject_title)}</a>
       <div class="card p-5 mt-3">

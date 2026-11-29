@@ -14,12 +14,18 @@ Struktura učení:
 Třídy (učitel vidí výsledky svých žáků):
     Group (třída s kódem pro připojení) ─< GroupMember (uživatel + role "teacher" | "student")
 Role patří k členství ve třídě, ne k účtu – v jedné třídě může být někdo učitel, v jiné žák.
+
+Ochrana proti zneužití AI:
+    User ─< AiCall (jeden záznam = jedno volání AI; podle nich se počítají limity v limits.py)
+    User ── UnlimitedAccess (nejvýš jeden; existuje = uživatel nemá limity, přidělil ho admin)
+Admin není v databázi – je to každý, jehož e-mail je v ADMIN_EMAILS (config.py).
 """
 from datetime import date, datetime, timezone
 
 from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from .config import get_settings
 from .database import Base
 from .documents import format_materials
 
@@ -42,6 +48,21 @@ class User(Base):
     streak: Mapped[int] = mapped_column(Integer, default=0)
     longest_streak: Mapped[int] = mapped_column(Integer, default=0)
     last_active_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    # Neomezený přístup přidělený adminem (None = běžné limity)
+    unlimited_access: Mapped["UnlimitedAccess | None"] = relationship(
+        foreign_keys="UnlimitedAccess.user_id", cascade="all, delete-orphan", uselist=False
+    )
+
+    @property
+    def is_admin(self) -> bool:
+        """Admin = e-mail uvedený v ADMIN_EMAILS. Nedá se získat přes API, jen nastavením serveru."""
+        return self.email.lower() in get_settings().admin_set
+
+    @property
+    def unlimited(self) -> bool:
+        """Bez limitů AI a počtu témat: admin vždy, ostatní jen s přiděleným přístupem."""
+        return self.is_admin or self.unlimited_access is not None
 
 
 class Subject(Base):
@@ -206,3 +227,34 @@ class GroupMember(Base):
 
     group: Mapped[Group] = relationship(back_populates="members")
     user: Mapped[User] = relationship()
+
+
+class AiCall(Base):
+    """Záznam o jednom volání AI. Slouží jen k počítání limitů (viz limits.py).
+
+    Je to samostatná tabulka (ne nový sloupec u uživatele), protože nemáme migrace: create_all
+    při startu doplní do existující databáze jen nové tabulky, nové sloupce ne.
+    """
+
+    __tablename__ = "ai_calls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UnlimitedAccess(Base):
+    """Uživatel, kterému admin vypnul limity. Řádek existuje = bez limitů, smazání = limity zpět.
+
+    Opět samostatná tabulka místo sloupce v `users` – kvůli tomu, že nemáme migrace.
+    """
+
+    __tablename__ = "unlimited_access"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    # kdo přístup přidělil (když se jeho účet smaže, přístup zůstane, jen bez autora)
+    granted_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     max_upload_mb: int = 10
     max_text_chars: int = 200_000
 
+    # Ochrana proti zneužití AI (každé volání Gemini spotřebuje kvótu API klíče)
+    ai_limit_per_minute: int = 5  # max. volání AI jednoho uživatele za poslední minutu
+    ai_limit_per_day: int = 30  # max. volání AI jednoho uživatele za posledních 24 hodin
+    max_subjects_per_user: int = 20  # max. počet témat na uživatele
+
+    # E-maily administrátorů oddělené čárkou. Admin nemá limity, vidí seznam uživatelů
+    # a může ostatním dát neomezený přístup. V kódu ani v databázi není nikdo admin natvrdo.
+    admin_emails: str = ""
+
     @model_validator(mode="after")
     def _check_production(self):
         # V produkci nesmí běžet s ukázkovým klíčem – kdokoli by si mohl podepsat vlastní token.
@@ -46,6 +55,10 @@ class Settings(BaseSettings):
         if url.startswith("postgresql://"):
             url = "postgresql+psycopg://" + url[len("postgresql://"):]
         return url
+
+    @property
+    def admin_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
 
     @property
     def cors_list(self) -> list[str]:

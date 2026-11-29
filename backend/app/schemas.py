@@ -33,6 +33,33 @@ class UserOut(BaseModel):
     xp: int
     streak: int
     longest_streak: int
+    is_admin: bool = False  # frontend podle toho ukáže odkaz na /admin
+    unlimited: bool = False
+
+
+class AdminUserOut(BaseModel):
+    """Řádek v přehledu uživatelů pro admina. Heslo (ani jeho hash) se nikdy neposílá."""
+
+    id: int
+    email: str
+    display_name: str
+    created_at: datetime
+    xp: int
+    streak: int
+    subject_count: int
+    ai_calls_today: int  # za posledních 24 hodin
+    is_admin: bool
+    unlimited: bool
+    last_seen: datetime | None  # poslední požadavek od spuštění serveru
+    online: bool  # aktivní v posledních 5 minutách
+
+
+class UnlimitedIn(BaseModel):
+    unlimited: bool
+
+
+class UnlimitedEmailIn(BaseModel):
+    email: EmailStr
 
 
 class TokenOut(BaseModel):

@@ -1,0 +1,286 @@
+# Sešit k obhajobě: ochrana proti zneužití AI
+
+Stav k 28. 11. 2026.
+
+## 1. Úvod: jaký problém řešíme
+
+StudyBuddy volá Google Gemini na 4 místech a každé volání spotřebuje kvótu našeho jediného API klíče. Bez limitu by jeden uživatel kvótu vyčerpal všem ostatním.
+
+Kde se AI volá (jen tyhle 4 endpointy):
+
+| Endpoint | Funkce v `routers/subjects.py` | Co AI dělá |
+| --- | --- | --- |
+| `POST /api/subjects` | `create_subject` | rozdělí téma na podtémata + vstupní test |
+| `POST /api/subjects/upload` | `create_subject_from_files` | totéž, ale z nahraných podkladů |
+| `POST /api/subtopics/{id}/lesson` | `create_lesson` | napíše výklad a kartičky |
+| `POST /api/subtopics/{id}/quiz` | `create_practice_quiz` | připraví procvičovací test |
+
+Tři hrozby, proti kterým se bráníme:
+
+1. **Rychlé opakování** – skript s tokenem uživatele pošle stovky požadavků za minutu.
+2. **Dlouhodobé čerpání** – někdo generuje pomalu, ale celý den.
+3. **Obejití přes nové účty** – limit je na uživatele, tak si útočník založí další účet.
+
+Řešení má proto tři vrstvy: limit volání AI na uživatele (za minutu a za den), strop počtu témat a doplňkový limit registrací z jedné IP adresy.
+
+## 2. Postup krok za krokem
+
+Změny jsem dělal v tomhle pořadí: nejdřív databáze, pak nastavení, pak logika, pak zapojení do endpointů, nakonec registrace a frontend. Každý krok má tři otázky: co, jak to funguje, proč takhle.
+
+### Krok 1: Tabulka `AiCall` (`backend/app/models.py`)
+
+**Co:** nová tabulka `ai_calls` se třemi sloupci: `id`, `user_id` (cizí klíč na `users.id`, `ondelete="CASCADE"`, s indexem) a `created_at` (čas volání, výchozí hodnota `utcnow`).
+
+**Jak:** každé volání AI = jeden řádek. Kolik volání uživatel udělal, zjistím spočítáním jeho řádků za dané období.
+
+**Proč takhle:**
+
+- **Nová tabulka, ne nový sloupec.** Nemáme migrace. `Base.metadata.create_all` při startu doplní do existující databáze jen chybějící tabulky, nové sloupce do starých tabulek nepřidá. Nový sloupec v `users` by na Neonu shodil aplikaci.
+- **Řádek za volání, ne čítač.** Čítač „volání dnes“ by se musel nulovat a neví, kdy přesně volání proběhla. Z časů jde spočítat libovolné okno (minuta i den) z jednoho zdroje.
+- **Index na `user_id`** – dotaz „kolik volání má tento uživatel“ pak nemusí projít celou tabulku.
+- **`ON DELETE CASCADE`** – když se smaže účet, zmizí i jeho záznamy, stejně jako u ostatních tabulek.
+
+### Krok 2: Nastavení limitů (`config.py`, `.env.example`)
+
+**Co:** tři nové hodnoty v třídě `Settings`: `ai_limit_per_minute = 5`, `ai_limit_per_day = 30`, `max_subjects_per_user = 20`. Do `.env.example` přibyly `AI_LIMIT_PER_MINUTE`, `AI_LIMIT_PER_DAY`, `MAX_SUBJECTS_PER_USER`.
+
+**Jak:** pydantic-settings načte proměnné z `.env` nebo z prostředí (na Renderu z dashboardu). Když chybí, platí výchozí hodnota z kódu.
+
+**Proč:** limity jdou změnit bez úpravy kódu (třeba před prezentací zvýšit). Hodnoty 5/30 stačí na normální učení (30 výkladů a testů denně), ale skript s nimi nic nezmůže.
+
+### Krok 3: Modul `limits.py` – srdce řešení
+
+**Co:** dvě funkce: `check_ai_limit(db, user)` a `check_subject_limit(db, user)`.
+
+**Jak funguje `check_ai_limit`:**
+
+1. Spočítá uživatelova volání za posledních 60 sekund (`select(func.count())` s podmínkou `created_at >= teď − 1 minuta`).
+2. Když jich je 5 a víc → `HTTPException 429` s českou hláškou „Moc rychle za sebou…“.
+3. Totéž za posledních 24 hodin, limit 30 → 429 „Dnešní limit AI je vyčerpaný…“.
+4. Smaže záznamy starší než 2 dny (úklid, pro všechny uživatele).
+5. Zapíše nový řádek a hned zavolá `db.commit()`. Teprve potom endpoint volá AI.
+
+**Proč takhle:**
+
+- **Klouzavé okno** („posledních 24 hodin“), ne kalendářní den. Limit nejde obejít čekáním na půlnoc a nemusím řešit časová pásma.
+- **Zápis a commit PŘED voláním AI.** Započítá se i volání, které selže nebo vyprší. Kdybych zapisoval až po úspěchu, útočník by mohl posílat požadavky, které AI shodí, a kvótu Gemini by přesto spotřeboval. Commit hned je nutný, protože AI volání trvá až 110 s a během něj už musí ostatní požadavky záznam vidět.
+- **Kód 429 Too Many Requests** je standardní HTTP kód pro „moc požadavků“. Používá ho i limit přihlášení.
+- **Úklid starších než 2 dny** – nejdelší okno je 1 den, starší řádky už nic neovlivňují. Tabulka tak neroste donekonečna. Rezerva 2 dnů místo 1 je pro jistotu.
+- **Kontrola minuty před dnem** – uživatel dostane přesnější hlášku („počkej chvilku“) tam, kde stačí chvíli počkat.
+
+**Jak funguje `check_subject_limit`:** spočítá témata uživatele. Když jich je 20 a víc → `409 Conflict` s hláškou „Můžeš mít nejvýš 20 témat. Některá smaž…“. Kód 409, protože nejde o rychlost, ale o stav dat (stejně jako „účet už existuje“).
+
+### Krok 4: Zapojení do endpointů (`routers/subjects.py`)
+
+**Co a kde:**
+
+| Endpoint | Pořadí kontrol |
+| --- | --- |
+| `create_subject` | limit témat → limit AI → AI |
+| `create_subject_from_files` | limit témat → limit AI → čtení souborů → AI |
+| `create_lesson` | `get_subtopic` (vlastnictví) → limit AI → AI |
+| `create_practice_quiz` | `get_subtopic` (vlastnictví) → limit AI → AI |
+
+Cesta požadavku (každá kontrola, která neprojde, požadavek hned ukončí):
+
+```
+Přihlášený uživatel? (JWT) ─────────── ne → 401
+        ↓
+Vlastní podtéma? (výklad, test) ────── ne → 404
+        ↓
+Méně než 20 témat? (nové téma) ─────── ne → 409 „smaž některé téma“
+        ↓
+Méně než 5 volání za minutu? ───────── ne → 429 „počkej chvilku“
+        ↓
+Méně než 30 volání za 24 hodin? ────── ne → 429 „zkus to zítra“
+        ↓
+Zápis do ai_calls + commit PŘED AI  (+ smazat záznamy starší než 2 dny)
+        ↓
+Volání Gemini (ai.py)               (i když selže, už je započítané)
+        ↓
+Uložit výsledek a vrátit 200 / 201
+```
+
+**Proč toto pořadí:**
+
+- **Limit témat před limitem AI** – když má uživatel 20 témat, požadavek se odmítne a nespotřebuje mu ze dnešního limitu AI.
+- **U nahrávání limity úplně na začátku** – čtení PDF a PowerPointu taky zatěžuje server. Odmítnutý požadavek soubory vůbec nečte.
+- **U výkladu a testu nejdřív `get_subtopic`** – když někdo zkouší cizí ID, dostane 404 a nic se mu nezapočítá. Kontrola vlastnictví vždy před vším ostatním.
+- **Limit v endpointu, ne v `ai.py`** – modul `ai.py` neví nic o databázi ani uživatelích, jen volá Gemini. Rozdělení odpovědností zůstává čisté.
+
+### Krok 5: Limit počtu témat
+
+Je součástí kroku 3 a 4 (`check_subject_limit`). **Proč vůbec:** každé téma = volání AI a data v databázi (podtémata, testy, podklady až 200 000 znaků). Neon zdarma má omezené místo. Hláška uživateli řekne, co má udělat: smazat stará témata. Po smazání jde hned založit nové.
+
+### Krok 6: Limit registrací (`routers/auth.py`)
+
+**Co:** nejvýš 5 úspěšných registrací za hodinu z jedné IP adresy. Ukládá se v paměti ve slovníku `_REGISTERED`, stejně jako existující `_FAILED` pro přihlášení.
+
+**Jak:** slovník IP → fronta (`deque`) časů registrací. Při každé registraci funkce `_check_rate_limit` vyhodí z fronty časy starší než hodina. Zbude-li jich 5, vrátí 429. Po úspěšném vytvoření účtu se přidá nový čas.
+
+**Proč takhle:**
+
+- **Zobecnil jsem `_check_rate_limit`** – dřív uměla jen přihlášení, teď dostane úložiště, limit, okno a hlášku. Jedna funkce pro oba limity, žádný zkopírovaný kód.
+- **Počítají se jen úspěšné registrace** – překlep v e-mailu nebo „účet už existuje“ (409) se nepočítá.
+- **`time.monotonic()`**, ne běžný čas – nemění se při změně systémových hodin.
+- **5 za hodinu, ne méně** – celá třída ve škole sdílí jednu veřejnou IP. Příliš přísný limit by zablokoval spolužáky.
+- **Jen doplňková ochrana** – v paměti znamená, že restart serveru ji vynuluje. Hlavní ochranou jsou limity AI v databázi.
+- **Skutečná IP na Renderu** – server stojí za proxy. Díky `--proxy-headers` v `render.yaml` vidí IP návštěvníka, ne proxy.
+
+### Krok 7: Frontend – hláška jako toast
+
+**Co jsem ověřil:** `lib/api.js` při každé chybě (i 429) vezme z odpovědi pole `detail` a vyhodí `ApiError` s českou hláškou. Toast sám neukazuje – o zobrazení rozhoduje stránka. Procvičovací test a přegenerování výkladu už toast měly.
+
+**Co jsem doplnil:** toast (`toast(err.message, "error")` z `lib/dom.js`) i tam, kde byl jen červený text: nové téma (`new.astro`), první výklad (`lesson.astro`) a přihlášení/registrace (`AuthForm.astro`). Červený text zůstává, toast je navíc.
+
+**Proč `api.js` neměním:** je to jediné místo komunikace s backendem a jen převádí chyby. Kdyby ukazoval toasty sám, na stránkách s vlastním chybovým textem by se hláška objevila dvakrát nekontrolovaně.
+
+## 3. Testy (`backend/tests/test_limits.py`)
+
+Všech 64 testů prošlo (`pytest`), z toho 5 nových. Skutečné Gemini se nikdy nevolá.
+
+**Jak se vyhýbáme Gemini:** fixture `fake_ai` z `test_learning.py` nahradí funkce `ai.generate_plan`, `generate_lesson` a `generate_quiz` falešnými, které hned vrátí pevná data (monkeypatch). `conftest.py` navíc nastaví prázdný `GEMINI_API_KEY` a databázi v paměti, takže každý test začíná s čistou DB.
+
+| Test | Co ověřuje |
+| --- | --- |
+| `test_minute_limit` | 5 témat projde, 6. dostane 429. Limit platí i pro výklad. Jiný uživatel má vlastní limit. |
+| `test_day_limit` | Do DB vložím 29 volání před 2 hodinami a 1 před 3 dny. 30. volání projde, 31. dostane 429. Záznam starý 3 dny úklid smazal. |
+| `test_subject_limit` | S limitem 2 témata třetí téma (i nahrané ze souboru) dostane 409. Odmítnutí nespotřebuje volání AI. Po smazání tématu jde založit nové. |
+| `test_register_limit` | 5 registrací z jedné IP projde, 6. dostane 429. |
+| `test_failed_register_not_counted` | 6 pokusů o existující e-mail (409) se do limitu nepočítá. |
+
+**Další detaily, které je dobré umět vysvětlit:**
+
+- **Změna limitů v testu** – fixture `limits` přes `monkeypatch.setattr` změní hodnotu v `get_settings()` jen pro daný test. Po testu se vrátí zpět.
+- **Denní limit bez čekání 24 hodin** – staré záznamy vložím přímo do DB s posunutým `created_at`. Test tak trvá zlomek sekundy.
+- **Čištění paměti** – `_REGISTERED` je v paměti procesu a přežilo by mezi testy. `conftest.py` ho proto před každým testem vymaže, stejně jako `_FAILED`.
+- **Helper `register()`** z `conftest.py` zaregistruje uživatele a vrátí hlavičku s tokenem.
+
+## 4. Slabiny a známá omezení
+
+Žádná ochrana není dokonalá. U obhajoby působí lépe, když slabiny řekneš sám a vysvětlíš, proč jsou pro tento projekt přijatelné.
+
+| Slabina | Proč je to tak | Jak by se to řešilo ve velkém |
+| --- | --- | --- |
+| Souběžné požadavky (race condition): dva přesně ve stejnou chvíli mohou oba projet | Oba spočítají 4 volání dřív, než kterýkoli zapíše páté. Limit se překročí o 1–2 volání. | Zamknutí řádku uživatele (`SELECT … FOR UPDATE`) nebo Redis s atomickým `INCR` |
+| Limit registrací je jen v paměti | Restart serveru ho vynuluje, víc instancí serveru by ho nesdílelo | Ukládat do DB nebo Redisu |
+| Limit registrací jde obejít změnou IP (VPN, mobilní data) | IP adresa není identita | CAPTCHA, ověření e-mailu |
+| Ve škole sdílí třída jednu IP | 6. spolužák se za hodinu nezaregistruje | Proto je limit 5, ne 1–2; učitel může žáky registrovat postupně |
+| Nepovede-li se AI, volání se stejně započítá | Záměrné, jinak by šel limit obejít | – (je to vlastnost, ne chyba) |
+
+Hlavní ochrana (limity AI) je v databázi, takže přežije restart i uspání serveru na Renderu.
+
+## 5. Otázky od komise a odpovědi
+
+**Proč jste limity vůbec řešil?** Každé volání Gemini spotřebuje kvótu našeho API klíče. Jeden uživatel nebo skript by ji mohl vyčerpat a aplikace by přestala fungovat všem.
+
+**Proč jste zapsal volání do DB ještě před voláním AI?** Aby se započítalo i volání, které selže. Gemini kvótu spotřebuje tak jako tak. Jinak by šel limit obejít požadavky, které AI úmyslně shodí.
+
+**Proč jste nepřidal sloupec „počet volání“ do tabulky uživatelů?** Nemáme migrace a `create_all` přidá jen nové tabulky, ne sloupce. Navíc z jednotlivých časů spočítám minutové i denní okno, z čítače ne.
+
+**Co je klouzavé okno?** Počítám volání za posledních 60 sekund a posledních 24 hodin od teď. Na rozdíl od kalendářního dne nejde limit obejít tím, že počkám na půlnoc.
+
+**Nebude tabulka `ai_calls` růst donekonečna?** Ne. Při každém povoleném volání se smažou záznamy starší než 2 dny. Při 30 voláních denně na uživatele je v tabulce nejvýš 60 řádků na uživatele.
+
+**Proč kód 429 a ne 403?** 429 Too Many Requests znamená „moc požadavků, zkus to později“. 403 znamená „nemáš oprávnění“, a to není pravda. U limitu témat je 409 Conflict, protože jde o stav dat, ne o rychlost.
+
+**Co se stane, když někdo zkusí vygenerovat výklad k cizímu podtématu?** Nejdřív běží kontrola vlastnictví `get_subtopic`. Vrátí 404 a do limitu se nic nezapočítá.
+
+**Proč není limit přímo v `ai.py`?** `ai.py` jen komunikuje s Gemini a nezná databázi ani uživatele. Limit patří k uživateli, takže je v endpointu. Každý modul má jednu odpovědnost.
+
+**Proč je limit registrací jen v paměti?** Je to doplňková ochrana proti zakládání hromady účtů. Hlavní ochrana je v databázi. V paměti je to jednoduché a stejné jako u existujícího limitu přihlášení.
+
+**Jak server zná skutečnou IP, když běží za proxy na Renderu?** Uvicorn se spouští s `--proxy-headers`. Čte IP z hlavičky `X-Forwarded-For`, kterou proxy Renderu nastaví.
+
+**Jak to otestujete bez čekání 24 hodin a bez placení za AI?** AI nahradí fixture `fake_ai`. Denní limit testuji tak, že do DB vložím záznamy s časem posunutým o 2 hodiny dozadu.
+
+**Jak se uživatel dozví, že narazil na limit?** Backend pošle českou hlášku v poli `detail`. `api.js` z ní udělá `ApiError` a stránka ji zobrazí jako toast (a u formulářů i červeně pod nimi).
+
+**Jde limit obejít?** Limit AI je na účet. Nové účty brzdí limit registrací. Ten jde obejít změnou IP, proto je jen doplňkový. Další krok by byl CAPTCHA nebo ověření e-mailu.
+
+## 6. Tahák k odříkání
+
+> Aby jeden uživatel nevyčerpal kvótu Gemini všem, přidal jsem limity. Každé volání AI se zapíše jako řádek do nové tabulky `ai_calls`. Před každým voláním spočítám, kolik jich uživatel měl za poslední minutu a za posledních 24 hodin. Je-li to 5, resp. 30 a víc, vrátím 429 s českou hláškou. Záznam ukládám a commituju ještě před voláním AI, aby se počítala i neúspěšná volání. Záznamy starší než 2 dny mažu. Navíc může mít uživatel nejvýš 20 témat a z jedné IP vznikne nejvýš 5 účtů za hodinu. Limity jsou v `.env`, všechno pokrývají testy bez skutečného AI.
+
+**Čísla, která musíš umět nazpaměť:**
+
+| Limit | Hodnota | Kde | Odpověď při překročení |
+| --- | --- | --- | --- |
+| Volání AI za minutu | 5 | DB (`ai_calls`) | 429 |
+| Volání AI za 24 hodin | 30 | DB (`ai_calls`) | 429 |
+| Témat na uživatele | 20 | DB (`subjects`) | 409 |
+| Registrací z IP za hodinu | 5 | paměť (`_REGISTERED`) | 429 |
+| Neúspěšných přihlášení z IP za 10 min | 8 | paměť (`_FAILED`, už dřív) | 429 |
+| Úklid záznamů | starší než 2 dny | při povoleném volání | – |
+
+**Soubory, které jsem změnil:** `models.py` (tabulka `AiCall`), `config.py` + `.env.example` (limity), nový `limits.py`, `routers/subjects.py` (zapojení), `routers/auth.py` (registrace), `tests/conftest.py` + nový `tests/test_limits.py`, na frontendu `new.astro`, `lesson.astro`, `AuthForm.astro` (toast).
+
+## 7. Administrace: admin, přehled uživatelů a přístup bez limitů
+
+Admin vidí na stránce `/admin` všechny uživatele, kdo je právě online a kolik kdo používá AI. Sám nemá žádné limity a může je vypnout i jiným.
+
+### Krok 8: Kdo je admin (`config.py`, `models.py`)
+
+**Co:** proměnná `ADMIN_EMAILS` (e-maily oddělené čárkou). Vlastnost `User.is_admin` vrátí `True`, když je e-mail uživatele v tomto seznamu.
+
+**Proč takhle:**
+
+- **Admin není v databázi** – adminem se nejde stát přes API ani chybou v kódu, jen změnou nastavení serveru. To může jen ten, kdo má přístup k Renderu nebo k `.env`.
+- **Žádný e-mail natvrdo v kódu** – kód je na GitHubu a e-mail je osobní údaj.
+- **Nový sloupec by nefungoval** – stále nemáme migrace.
+
+### Krok 9: Přístup bez limitů (tabulka `UnlimitedAccess`)
+
+**Co:** nová tabulka `unlimited_access` (`user_id` unikátní, `granted_by_id` = který admin přístup dal, `created_at`). Existuje řádek = uživatel nemá limity. Smazání řádku = limity zpět. Vlastnost `User.unlimited` = admin NEBO má tento řádek.
+
+**Jak:** `check_ai_limit` i `check_subject_limit` v `limits.py` na začátku zkontrolují `user.unlimited` a limity přeskočí. Volání AI se ale zapíše i těmto uživatelům, aby admin viděl, kolik kdo AI používá.
+
+**Proč takhle:** jedno místo (`user.unlimited`) rozhoduje o limitech v celé aplikaci. `granted_by_id` má `ON DELETE SET NULL` – když se smaže účet admina, přístup uživateli zůstane.
+
+### Krok 10: Endpointy pro admina (`routers/admin.py`, `deps.py`)
+
+| Endpoint | Co dělá |
+| --- | --- |
+| `GET /api/admin/users` | seznam uživatelů: jméno, e-mail, registrace, počet témat, volání AI za 24 h, XP, online, přístup |
+| `PUT /api/admin/users/{id}/unlimited` | zapne nebo vypne uživateli přístup bez limitů |
+
+Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-mail do formuláře na stránce `/admin` a uživatel dostane přístup bez limitů. Když e-mail neexistuje, vrátí 404 „Ať se nejdřív zaregistruje“. Oba endpointy používají stejnou funkci `_set_unlimited`.
+
+**Bez limitů ≠ admin.** Uživatel bez limitů nemá žádné omezení, ale do administrace se nedostane (403) a další lidi přidávat nemůže. Přidělovat přístup smí jen admin z `ADMIN_EMAILS`, takže kontrolu má pořád jen jeden člověk. Ověřuje to test `test_grant_by_email`.
+
+**Ochrana:** závislost `get_admin_user` v `deps.py`. Nepřihlášený dostane 401, přihlášený ne-admin 403. Odkaz „Admin“ v menu se ostatním skryje, ale skutečnou kontrolu dělá vždy backend – skrytí tlačítka není zabezpečení.
+
+**Heslo se nikdy neposílá** – ani admin nevidí heslo nebo jeho hash. V databázi je jen bcrypt hash, ze kterého heslo zpět získat nejde.
+
+**Rychlost:** počty témat a volání se počítají jedním dotazem s `GROUP BY` pro všechny uživatele, ne zvlášť pro každého (to by byl problém N+1 dotazů).
+
+### Krok 11: Kdo je online (`deps.py`)
+
+**Co:** slovník `LAST_SEEN` (id uživatele → čas posledního požadavku) v paměti serveru. Zapisuje ho `get_current_user` při každém přihlášeném požadavku. Online = poslední požadavek před méně než 5 minutami.
+
+**Proč takhle:** JWT token si server nikde neukládá, takže „přihlášený“ nejde zjistit přímo – token platí 7 dní, i když je prohlížeč zavřený. Proto měřím poslední aktivitu. V paměti, protože zápis do databáze při každém požadavku by aplikaci zpomalil. Po restartu serveru se vše vynuluje, což nevadí: po restartu opravdu nikdo online není.
+
+### Krok 12: Stránka `/admin` (frontend)
+
+`admin.astro` načte `/api/auth/me` (ověří, že jsem admin) a pak `/api/admin/users`. Nahoru dá souhrn (počet uživatelů, online, volání AI) a pod něj tabulku. Zaškrtnutí „bez limitů“ pošle `PUT` a zobrazí toast. Když požadavek selže, zaškrtnutí se vrátí zpět.
+
+### Testy (`tests/test_admin.py`, 7 testů, celkem 71 testů prošlo)
+
+- `/api/auth/me` vrací `is_admin` a `unlimited`.
+- Ne-admin dostane 403, nepřihlášený 401.
+- Admin vidí počty témat, volání AI, online stav. Heslo v odpovědi není.
+- Admin nemá limity (4 témata při limitu 2).
+- Uživatel s přiděleným přístupem projde limitem, po odebrání zase dostane 429.
+- Adminovi nejde přístup odebrat (409), student si ho nemůže dát sám (403), neexistující uživatel 404.
+
+### Otázky k administraci
+
+**Proč není admin sloupec v databázi?** Nemáme migrace a hlavně: adminem se nejde stát žádnou cestou přes aplikaci, jen nastavením serveru.
+
+**Vidíte hesla uživatelů?** Ne. V databázi je jen bcrypt hash a API ho nevrací ani adminovi.
+
+**Jak poznáte, kdo je přihlášený?** Přesně nijak, JWT je bezstavový. Měřím poslední aktivitu: kdo poslal požadavek za posledních 5 minut, je online.
+
+**Stačí skrýt odkaz Admin?** Ne. Odkaz je jen pohodlí, ochranu dělá backend (`get_admin_user` → 403).
+
+**Tahák:** Admin je každý, jehož e-mail je v `ADMIN_EMAILS` na serveru. Admin a uživatelé v tabulce `unlimited_access` nemají limity. Na stránce `/admin` vidím všechny uživatele, kolik používají AI a kdo byl aktivní za posledních 5 minut, a jedním zaškrtnutím dám komukoli přístup bez limitů.

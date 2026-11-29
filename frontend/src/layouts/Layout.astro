@@ -52,6 +52,7 @@ const links = [
                 {l.label}
               </a>
             ))}
+            <a href="/admin" hidden class:list={["admin-link", path === "/admin" ? "text-accent font-medium" : "text-muted hover:text-ink"]}>Admin</a>
           </nav>
         )}
 
@@ -73,6 +74,7 @@ const links = [
           {links.map((l) => (
             <a href={l.href} class:list={["py-2", path === l.href ? "text-accent font-medium" : "text-muted"]}>{l.label}</a>
           ))}
+          <a href="/admin" hidden class:list={["admin-link py-2", path === "/admin" ? "text-accent font-medium" : "text-muted"]}>Admin</a>
         </nav>
       )}
     </header>
@@ -98,6 +100,8 @@ const links = [
       function showUser(user) {
         const el = document.getElementById("nav-user");
         if (el && user) el.textContent = user.display_name;
+        // odkaz na administraci jen pro admina (skutečnou kontrolu dělá backend – 403 pro ostatní)
+        document.querySelectorAll(".admin-link").forEach((a) => (a.hidden = !user?.is_admin));
       }
       showUser(getUser());
       window.addEventListener("sb:user", (e) => showUser(e.detail));
