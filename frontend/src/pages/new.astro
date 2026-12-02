@@ -1,13 +1,13 @@
 ---
-// nove tema: uzivatel napise co se chce naucit, nebo nahraje svoje podklady (zapisky, prezentaci)
-// a AI pripravi podtemata a vstupni test – z podkladu presne podle toho, co v nich je
+// nove tema: uzivatel napise co se chce naucit, nebo nahraje svoje podklady (zapisky, prezentaci,
+// fotky sesitu) a AI pripravi podtemata a vstupni test – z podkladu presne podle toho, co v nich je
 import Layout from "../layouts/Layout.astro";
 ---
 <Layout title="Nové téma">
   <div class="max-w-xl mx-auto" id="loading" hidden></div>
   <div class="max-w-xl mx-auto" id="page">
     <h1 class="text-2xl font-semibold">Co se chceš naučit?</h1>
-    <p class="text-muted mt-1">Napiš téma, nebo nahraj svoje zápisky či prezentaci a testy budou přesně podle nich.</p>
+    <p class="text-muted mt-1">Napiš téma, nebo nahraj svoje zápisky, prezentaci či fotky ze sešitu a testy budou přesně podle nich.</p>
 
     <ol class="grid sm:grid-cols-3 gap-2 mt-5 text-sm">
       <li class="card p-3"><b class="text-accent">1.</b> Krátký vstupní test <span class="text-muted">(jde přeskočit)</span></li>
@@ -21,9 +21,17 @@ import Layout from "../layouts/Layout.astro";
         <label id="drop" for="files"
           class="flex flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed border-line bg-surface-2 px-4 py-6 text-center cursor-pointer hover:border-accent">
           <span class="font-medium">Přetáhni sem soubory nebo klikni a vyber</span>
-          <span class="text-xs text-muted">PDF, Word (DOCX), PowerPoint (PPTX), TXT · max. 5 souborů po 10 MB</span>
+          <span class="text-xs text-muted">PDF, Word (DOCX), PowerPoint (PPTX), TXT nebo fotky · <span id="limits-note">max. 5 souborů po 10 MB</span></span>
         </label>
-        <input id="files" type="file" multiple class="sr-only" accept=".pdf,.docx,.pptx,.txt,.md" />
+        <input id="files" type="file" multiple class="sr-only"
+          accept=".pdf,.docx,.pptx,.txt,.md,image/*,.heic,.heif" />
+        <!-- fotky: na mobilu "Vyfotit" rovnou otevře fotoaparát, "Vybrat fotky" galerii -->
+        <div class="flex gap-2 mt-2">
+          <label for="camera" class="btn-ghost flex-1 pointer-fine:hidden">Vyfotit</label>
+          <label for="gallery" class="btn-ghost flex-1">Vybrat fotky</label>
+        </div>
+        <input id="camera" type="file" accept="image/*" capture="environment" class="sr-only" />
+        <input id="gallery" type="file" accept="image/*,.heic,.heif" multiple class="sr-only" />
         <ul id="file-list" class="mt-2 space-y-1 text-sm"></ul>
         <p id="files-note" class="text-xs text-muted mt-1" hidden>
           Podtémata, výklad, kartičky i testy se udělají jen z toho, co je v podkladech.
@@ -55,12 +63,16 @@ import Layout from "../layouts/Layout.astro";
 
 <script>
   import { api } from "../lib/api.js";
+  import { getUser, updateUser } from "../lib/auth.js";
   import { esc, toast } from "../lib/dom.js";
   import { AI_TIMEOUT, aiLoading } from "../lib/learning.js";
 
   const MAX_FILES = 5;
   const MAX_MB = 10;
-  const ALLOWED = [".pdf", ".docx", ".pptx", ".txt", ".md"];
+  const DOCS = [".pdf", ".docx", ".pptx", ".txt", ".md"];
+  const PHOTOS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"];
+  const PHOTOS_PER_CALL = 8; // stejne jako na backendu – fotky cte AI po davkach
+  const PHOTO_MAX_SIDE = 2000; // fotky z mobilu zmensime, AI text precte i tak a nahravani je rychlejsi
 
   const form = document.getElementById("new-form");
   const errorEl = document.getElementById("new-error");
@@ -71,22 +83,74 @@ import Layout from "../layouts/Layout.astro";
   const list = document.getElementById("file-list");
 
   let files = []; // vybrane soubory (drzime si je sami, aby sly pridavat postupne a odebirat)
+  const added = new Set(); // puvodni soubory, ktere uz v seznamu jsou (fotky po zmenseni maji jine jmeno)
+  let photoCount = 0;
 
-  const ext = (name) => name.slice(name.lastIndexOf(".")).toLowerCase();
+  // admin a uzivatele s neomezenym pristupem nemaji limit poctu ani velikosti souboru
+  let unlimited = Boolean(getUser()?.unlimited);
+  function showLimits() {
+    document.getElementById("limits-note").textContent = unlimited
+      ? "bez omezení počtu a velikosti"
+      : `max. ${MAX_FILES} souborů po ${MAX_MB} MB`;
+  }
+  showLimits();
+  // prava mohl admin zmenit od prihlaseni – nacteme aktualni stav (backend limity hlida stejne)
+  api("/api/auth/me").then((me) => {
+    updateUser(me);
+    unlimited = Boolean(me.unlimited);
+    showLimits();
+  }).catch(() => {});
+
+  const ext = (name) => (name.includes(".") ? name.slice(name.lastIndexOf(".")).toLowerCase() : "");
   const size = (bytes) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} kB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+  const isPhoto = (f) => PHOTOS.includes(ext(f.name)) || f.type.startsWith("image/");
+  const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 
-  function addFiles(newFiles) {
+  /** Zmensi fotku na max. PHOTO_MAX_SIDE px a ulozi ji jako JPEG. Kdyz to prohlizec neumi
+   *  (napr. HEIC v Chromu), vrati puvodni soubor – backend HEIC prijme taky. */
+  async function shrinkPhoto(file, name) {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      if (blob) return new File([blob], `${name}.jpg`, { type: "image/jpeg" });
+    } catch {}
+    return PHOTOS.includes(ext(file.name)) ? file : null;
+  }
+
+  async function addFiles(newFiles) {
     errorEl.textContent = "";
-    for (const f of newFiles) {
-      if (!ALLOWED.includes(ext(f.name))) {
-        errorEl.textContent = `„${f.name}“: podporované jsou jen soubory PDF, DOCX, PPTX, TXT a MD.`;
-      } else if (f.size > MAX_MB * 1024 * 1024) {
-        errorEl.textContent = `„${f.name}“ je větší než ${MAX_MB} MB.`;
-      } else if (files.length >= MAX_FILES) {
+    for (const original of [...newFiles]) {
+      const key = fileKey(original);
+      if (added.has(key)) continue;
+      if (!unlimited && files.length >= MAX_FILES) {
         errorEl.textContent = `Najednou jde nahrát nejvýš ${MAX_FILES} souborů.`;
-      } else if (!files.some((x) => x.name === f.name && x.size === f.size)) {
-        files.push(f);
+        break;
       }
+      let f = original;
+      if (isPhoto(original)) {
+        f = await shrinkPhoto(original, `fotka-${photoCount + 1}`);
+        if (!f) {
+          errorEl.textContent = `„${original.name}“: tenhle typ obrázku neumím přečíst. Použij JPG nebo PNG.`;
+          continue;
+        }
+        photoCount += 1;
+      } else if (!DOCS.includes(ext(f.name))) {
+        errorEl.textContent = `„${f.name}“: podporované jsou jen soubory PDF, DOCX, PPTX, TXT, MD a fotky.`;
+        continue;
+      }
+      if (!unlimited && f.size > MAX_MB * 1024 * 1024) {
+        errorEl.textContent = `„${original.name}“ je větší než ${MAX_MB} MB.`;
+        continue;
+      }
+      added.add(key);
+      f.key = key;
+      files.push(f);
     }
     renderFiles();
   }
@@ -116,14 +180,17 @@ import Layout from "../layouts/Layout.astro";
   }
   skip.addEventListener("change", updateSubmit);
 
-  input.addEventListener("change", () => {
-    addFiles(input.files);
-    input.value = ""; // aby slo vybrat stejny soubor znovu
-  });
+  for (const el of [input, document.getElementById("camera"), document.getElementById("gallery")]) {
+    el.addEventListener("change", async () => {
+      await addFiles(el.files);
+      el.value = ""; // aby slo vybrat stejny soubor znovu
+    });
+  }
   list.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-remove]");
     if (!btn) return;
-    files.splice(Number(btn.dataset.remove), 1);
+    const [removed] = files.splice(Number(btn.dataset.remove), 1);
+    added.delete(removed.key);
     renderFiles();
   });
 
@@ -154,10 +221,13 @@ import Layout from "../layouts/Layout.astro";
 
     const skipEntry = skip.checked;
     const what = skipEntry ? "studijní plán" : "podtémata a vstupní test";
+    const photos = files.filter(isPhoto).length;
 
     // behem generovani schovame formular a ukazeme cekani
     loading.innerHTML = aiLoading(
-      files.length ? `Čtu tvoje podklady a připravuji ${what}` : `Připravuji ${what}: ${title}`
+      photos
+        ? `Čtu text z fotek a připravuji ${what}`
+        : files.length ? `Čtu tvoje podklady a připravuji ${what}` : `Připravuji ${what}: ${title}`
     );
     page.hidden = true;
     loading.hidden = false;
@@ -169,7 +239,9 @@ import Layout from "../layouts/Layout.astro";
         data.append("level", level);
         data.append("skip_entry", String(skipEntry));
         for (const f of files) data.append("files", f);
-        subject = await api("/api/subjects/upload", { method: "POST", form: data, timeout: AI_TIMEOUT });
+        // kazda davka fotek je jedno volani AI navic, proto cekame dele
+        const timeout = AI_TIMEOUT * (1 + Math.ceil(photos / PHOTOS_PER_CALL));
+        subject = await api("/api/subjects/upload", { method: "POST", form: data, timeout });
       } else {
         subject = await api("/api/subjects", {
           method: "POST",

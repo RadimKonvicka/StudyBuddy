@@ -1,7 +1,8 @@
 """Čtení textu z nahraných podkladů (zápisky, prezentace, učebnice).
 
-Podporované formáty: PDF, DOCX (Word), PPTX (PowerPoint), TXT a MD.
-Z každého souboru vytáhneme čistý text, který pak dostane AI jako jediný zdroj pro
+Podporované formáty: PDF, DOCX (Word), PPTX (PowerPoint), TXT a MD a fotky (JPG, PNG, WEBP, HEIC).
+Z dokumentů vytáhneme text tady v Pythonu, text z fotek přepíše AI (`ai.read_photos`). Z každého
+souboru tak vznikne čistý text, který pak dostane AI jako jediný zdroj pro
 podtémata, výklad, kartičky a testy. Je to čistý Python bez databáze a bez AI, takže se dá
 snadno otestovat.
 """
@@ -10,6 +11,16 @@ import re
 from pathlib import Path
 
 SUPPORTED = {".pdf", ".docx", ".pptx", ".txt", ".md"}
+# Fotky (vyfocené zápisky, stránky učebnice, tabule) – koncovka → typ, který pošleme Gemini
+PHOTOS = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+}
+UNSUPPORTED = "podporované jsou jen soubory PDF, DOCX, PPTX, TXT, MD a fotky (JPG, PNG, WEBP, HEIC)."
 MIN_CHARS = 200  # méně textu nestačí ani na jeden rozumný test
 TRUNCATED_MARK = "[… zbytek souboru se nevešel …]"
 
@@ -92,13 +103,18 @@ def _plain(data: bytes) -> str:
     return ""
 
 
+def photo_type(filename: str) -> str | None:
+    """Typ obrázku (např. image/jpeg), když je soubor fotka, jinak None."""
+    return PHOTOS.get(Path(filename).suffix.lower())
+
+
 def extract_text(filename: str, data: bytes) -> str:
     """Vrátí text souboru, nebo vyhodí DocumentError s českou hláškou."""
     ext = Path(filename).suffix.lower()
     if ext in (".doc", ".ppt"):
         raise DocumentError(f"„{filename}“ je ve starém formátu {ext}. Ulož ho jako {ext}x a nahraj znovu.")
     if ext not in SUPPORTED:
-        raise DocumentError(f"„{filename}“: podporované jsou jen soubory PDF, DOCX, PPTX, TXT a MD.")
+        raise DocumentError(f"„{filename}“: {UNSUPPORTED}")
     if not data:
         raise DocumentError(f"„{filename}“ je prázdný soubor.")
 

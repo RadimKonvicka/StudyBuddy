@@ -47,10 +47,12 @@ class FakeClient:
     def __init__(self, script):
         self.script = list(script)
         self.calls = []  # (model, config) každého volání
+        self.contents = []  # co dostalo AI (text výzvy, případně i fotky)
         self.models = self
 
     def generate_content(self, model, contents, config):
         self.calls.append((model, config))
+        self.contents.append(contents)
         outcome = self.script.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -183,3 +185,27 @@ def test_plan_bez_vstupniho_testu(fake_gemini):
 
     fake_gemini(ok_response('{"subtopics": [{"name": "Základy", "description": "a"}, {"name": "B", "description": "b"}]}'))
     assert len(ai.generate_plan("Fotosyntéza", "", entry_quiz=False).subtopics) == 2
+
+
+# --- Čtení fotek ----------------------------------------------------------------------------
+
+PHOTOS = [("a.jpg", b"jpeg-data", "image/jpeg"), ("b.png", b"png-data", "image/png")]
+
+
+def test_fotky_se_poslou_ai_a_vrati_text(fake_gemini):
+    client = fake_gemini(ok_response('{"pages": ["  Text z první fotky  "]}'))
+    # AI vrátila méně stránek než fotek – chybějící se doplní prázdným textem
+    assert ai.read_photos(PHOTOS) == ["Text z první fotky", ""]
+    contents = client.contents[0]
+    assert [p.inline_data.mime_type for p in contents[:2]] == ["image/jpeg", "image/png"]
+    assert contents[0].inline_data.data == b"jpeg-data"
+    assert "2 fotek" in contents[2]  # text výzvy je za fotkami
+
+
+def test_fotky_bez_textu(fake_gemini):
+    empty = ok_response('{"pages": ["", " "]}')
+    client = fake_gemini(empty, empty, empty, empty)
+    with pytest.raises(ai.AIError) as exc:
+        ai.read_photos(PHOTOS)
+    assert exc.value.status == 422 and "fotkách" in exc.value.message
+    assert [m for m, _ in client.calls] == [PRIMARY, PRIMARY, FALLBACK, FALLBACK]

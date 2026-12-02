@@ -10,8 +10,10 @@ from docx import Document
 from pptx import Presentation
 from pptx.util import Inches
 
-from app import documents
+from app import ai, documents
+from app.config import get_settings
 from app.documents import DocumentError, extract_text, fit_materials
+from tests.conftest import register
 from tests.test_learning import fake_ai  # noqa: F401  (fixture)
 
 NOTES = (
@@ -186,7 +188,7 @@ def test_nahrani_bez_vstupniho_testu(client, auth_headers, fake_ai):
 
 
 def test_nahrani_chyby(client, auth_headers, fake_ai, monkeypatch):
-    r = upload(client, auth_headers, [("foto.jpg", b"xx", "image/jpeg")])
+    r = upload(client, auth_headers, [("animace.gif", b"xx", "image/gif")])
     assert r.status_code == 422 and "podporované" in r.json()["detail"]
 
     r = upload(client, auth_headers, [("malo.txt", "Jen pár slov.".encode(), "text/plain")])
@@ -195,7 +197,6 @@ def test_nahrani_chyby(client, auth_headers, fake_ai, monkeypatch):
     r = upload(client, auth_headers, [(f"{i}.txt", NOTES.encode(), "text/plain") for i in range(6)])
     assert r.status_code == 422 and "1 až 5" in r.json()["detail"]
 
-    from app.config import get_settings
     monkeypatch.setattr(get_settings(), "max_upload_mb", 0)
     r = upload(client, auth_headers, [("velky.txt", NOTES.encode(), "text/plain")])
     assert r.status_code == 413
@@ -217,3 +218,82 @@ def test_citat_z_podkladu_se_pripoji_k_vysvetleni():
     )
     clean = ai._clean_questions([q], 1)[0]
     assert clean.explanation == "Je to v podkladech. V podkladech: „Fotosyntéza probíhá v chloroplastech.“"
+
+
+# --- Fotky podkladů a neomezený přístup -----------------------------------------------------
+
+PHOTO_TEXT = "Zápisky ze sešitu: " + NOTES
+
+
+@pytest.fixture
+def fake_photos(monkeypatch):
+    """Falešné čtení fotek: každá fotka „obsahuje“ PHOTO_TEXT, fotka s „prazdna“ v názvu nic."""
+    batches = []
+
+    def read_photos(photos):
+        batches.append([name for name, _, _ in photos])
+        return ["" if "prazdna" in name else f"{PHOTO_TEXT} ({name})" for name, _, _ in photos]
+
+    monkeypatch.setattr(ai, "read_photos", read_photos)
+    return batches
+
+
+def test_tema_z_fotek(client, auth_headers, fake_ai, fake_photos):
+    r = upload(
+        client,
+        auth_headers,
+        [
+            ("IMG_1.jpg", b"jpeg-data", "image/jpeg"),
+            ("a.txt", NOTES.encode(), "text/plain"),
+            ("IMG_2.HEIC", b"heic-data", "image/heic"),
+            ("prazdna.png", b"png-data", "image/png"),
+        ],
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["title"] == "Moje podklady z fotek"  # bez zadaného tématu a první je fotka
+    # fotky se přečetly jedním voláním, fotka bez textu se vynechala, pořadí souborů zůstalo
+    assert fake_photos == [["IMG_1.jpg", "IMG_2.HEIC", "prazdna.png"]]
+    assert [m["filename"] for m in body["materials"]] == ["IMG_1.jpg", "a.txt", "IMG_2.HEIC"]
+    assert "Zápisky ze sešitu" in fake_ai["plan_material"]
+    assert "=== Soubor: IMG_2.HEIC ===" in fake_ai["plan_material"]
+
+
+def test_fotka_bez_textu(client, auth_headers, fake_ai, fake_photos):
+    r = upload(client, auth_headers, [("prazdna.jpg", b"x", "image/jpeg")])
+    assert r.status_code == 422 and "málo textu" in r.json()["detail"]
+    r = upload(client, auth_headers, [("nic.jpg", b"", "image/jpeg")])
+    assert r.status_code == 422 and "prázdný" in r.json()["detail"]
+    assert "plan" not in fake_ai
+
+
+@pytest.fixture
+def admin(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_emails", "boss@example.com")
+    return register(client, email="boss@example.com", name="Boss")
+
+
+def test_neomezeny_pristup_bez_limitu_nahravani(client, admin, auth_headers, fake_ai, fake_photos, monkeypatch):
+    monkeypatch.setattr(get_settings(), "max_upload_mb", 0)
+    files = [(f"{i}.txt", NOTES.encode(), "text/plain") for i in range(6)]
+    files += [(f"foto{i}.jpg", b"jpeg", "image/jpeg") for i in range(10)]
+
+    # admin: víc než 5 souborů i nad limit velikosti
+    r = upload(client, admin, files)
+    assert r.status_code == 201, r.text
+    assert len(r.json()["materials"]) == 16
+    assert [len(b) for b in fake_photos] == [8, 2]  # fotky se posílají AI po dávkách
+
+    # běžný uživatel limity má
+    r = upload(client, auth_headers, files[:1])
+    assert r.status_code == 413
+    monkeypatch.setattr(get_settings(), "max_upload_mb", 10)
+    r = upload(client, auth_headers, files)
+    assert r.status_code == 422 and "1 až 5" in r.json()["detail"]
+
+    # uživatel, kterému admin dal neomezený přístup, limity nemá
+    me = client.get("/api/auth/me", headers=auth_headers).json()
+    assert client.put(f"/api/admin/users/{me['id']}/unlimited", json={"unlimited": True}, headers=admin).status_code == 200
+    monkeypatch.setattr(get_settings(), "max_upload_mb", 0)
+    r = upload(client, auth_headers, files)
+    assert r.status_code == 201, r.text

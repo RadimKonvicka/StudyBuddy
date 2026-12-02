@@ -1,7 +1,7 @@
 """Témata a podtémata: vytvoření tématu (AI plán + vstupní test), výklad a procvičovací testy.
 
 Téma jde vytvořit dvěma způsoby: jen z názvu (AI použije své znalosti), nebo z nahraných podkladů
-(zápisky, prezentace) – pak vše vychází 1:1 z textu podkladů.
+(zápisky, prezentace, fotky sešitu) – pak vše vychází 1:1 z textu podkladů.
 """
 from pathlib import Path
 
@@ -11,7 +11,15 @@ from sqlalchemy.orm import Session
 
 from .. import ai
 from ..config import get_settings
-from ..documents import MIN_CHARS, TRUNCATED_MARK, DocumentError, extract_text, fit_materials, format_materials
+from ..documents import (
+    MIN_CHARS,
+    TRUNCATED_MARK,
+    DocumentError,
+    extract_text,
+    fit_materials,
+    format_materials,
+    photo_type,
+)
 from ..access import get_subject, get_subtopic, subtopic_out
 from ..database import get_db
 from ..deps import get_current_user
@@ -32,7 +40,9 @@ from ..progress import mastery_level
 router = APIRouter(tags=["Učení"])
 
 
-MAX_FILES = 5
+MAX_FILES = 5  # admin a uživatelé s neomezeným přístupem tento limit nemají
+PHOTOS_PER_CALL = 8  # kolik fotek nejvýš pošleme AI v jednom požadavku
+PHOTO_BATCH_BYTES = 15 * 1024 * 1024  # Gemini přijme v jednom požadavku jen omezené množství dat
 
 
 def _ai_call(fn, *args, **kwargs):
@@ -148,6 +158,19 @@ def create_subject(body: SubjectIn, user: User = Depends(get_current_user), db: 
     return subject_out(_save_subject(db, user, body.title, body.level, plan))
 
 
+def _photo_batches(photos: list[tuple[str, bytes, str]]):
+    """Rozdělí fotky do dávek pro AI – jeden požadavek na Gemini nesmí být příliš velký."""
+    batch, size = [], 0
+    for photo in photos:
+        if batch and (len(batch) >= PHOTOS_PER_CALL or size + len(photo[1]) > PHOTO_BATCH_BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(photo)
+        size += len(photo[1])
+    if batch:
+        yield batch
+
+
 @router.post("/api/subjects/upload", response_model=SubjectOut, status_code=201)
 def create_subject_from_files(
     files: list[UploadFile] = File(...),
@@ -157,7 +180,10 @@ def create_subject_from_files(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Uživatel nahraje své podklady → AI z nich (a jen z nich) připraví podtémata a vstupní test.
+    """Uživatel nahraje své podklady nebo fotky → AI z nich (a jen z nich) připraví podtémata a vstupní test.
+
+    Text z dokumentů přečte Python, text z fotek přepíše AI (`ai.read_photos`). Admin a uživatelé
+    s neomezeným přístupem nemají limit počtu ani velikosti souborů.
 
     Funkce je záměrně obyčejná (ne async): čtení PDF a čekání na AI zabere čas a FastAPI takovou
     funkci spustí v samostatném vlákně, takže server mezitím obsluhuje ostatní požadavky.
@@ -166,28 +192,50 @@ def create_subject_from_files(
     check_subject_limit(db, user)
     check_ai_limit(db, user)
     settings = get_settings()
-    if not files or len(files) > MAX_FILES:
+    unlimited = user.unlimited
+    if not files or (not unlimited and len(files) > MAX_FILES):
         raise HTTPException(422, f"Nahraj 1 až {MAX_FILES} souborů.")
     title, level = title.strip()[:120], level.strip()[:300]
 
     max_bytes = settings.max_upload_mb * 1024 * 1024
-    materials = []
+    materials: list[tuple[str, str | None]] = []  # u fotek je text zatím None, doplní ho AI
+    photos = []
     for f in files:
         name = Path(f.filename or "soubor").name[:255]
-        data = f.file.read(max_bytes + 1)  # nečteme víc, než je limit
-        if len(data) > max_bytes:
-            raise HTTPException(413, f"„{name}“ je větší než {settings.max_upload_mb} MB.")
+        if unlimited:
+            data = f.file.read()
+        else:
+            data = f.file.read(max_bytes + 1)  # nečteme víc, než je limit
+            if len(data) > max_bytes:
+                raise HTTPException(413, f"„{name}“ je větší než {settings.max_upload_mb} MB.")
+        mime = photo_type(name)
+        if mime:
+            if not data:
+                raise HTTPException(422, f"„{name}“ je prázdný soubor.")
+            photos.append((name, data, mime))
+            materials.append((name, None))
+            continue
         try:
-            text = extract_text(name, data)
+            materials.append((name, extract_text(name, data)))
         except DocumentError as err:
             raise HTTPException(422, err.message)
-        materials.append((name, text))
+
+    if photos:
+        texts = []
+        for batch in _photo_batches(photos):
+            texts += _ai_call(ai.read_photos, batch)
+        texts = iter(texts)
+        materials = [(name, text if text is not None else next(texts)) for name, text in materials]
+        materials = [(name, text) for name, text in materials if text]  # fotky bez textu vynecháme
 
     if sum(len(t) for _, t in materials) < MIN_CHARS:
         raise HTTPException(422, "V podkladech je moc málo textu. Nahraj obsáhlejší zápisky.")
     materials, _ = fit_materials(materials, settings.max_text_chars)
     if len(title) < 2:
-        title = Path(materials[0][0]).stem.replace("_", " ").strip()[:120] or "Moje podklady"
+        if photo_type(materials[0][0]):
+            title = "Moje podklady z fotek"
+        else:
+            title = Path(materials[0][0]).stem.replace("_", " ").strip()[:120] or "Moje podklady"
 
     plan = _ai_call(
         ai.generate_plan, title, level, material=format_materials(materials), entry_quiz=not skip_entry
