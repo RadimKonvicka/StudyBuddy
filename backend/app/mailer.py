@@ -19,7 +19,12 @@ class MailError(Exception):
 def send_email(to: str, subject: str, text: str) -> None:
     settings = get_settings()
     if not settings.smtp_user or not settings.smtp_password:
-        log.warning("SMTP není nastavené, e-mail se neposlal. Komu: %s\n%s", to, text)
+        if settings.environment == "production":
+            # V produkci text e-mailu (odkaz na změnu hesla) do logu nepatří – kdo vidí logy,
+            # mohl by změnit cizí heslo.
+            log.error("SMTP není nastavené (SMTP_USER, SMTP_PASSWORD), e-mail na %s se neposlal.", to)
+        else:
+            log.warning("SMTP není nastavené, e-mail se neposlal. Komu: %s\n%s", to, text)
         return
 
     msg = EmailMessage()
