@@ -19,6 +19,9 @@ Ochrana proti zneužití AI:
     User ─< AiCall (jeden záznam = jedno volání AI; podle nich se počítají limity v limits.py)
     User ── UnlimitedAccess (nejvýš jeden; existuje = uživatel nemá limity, přidělil ho admin)
 Admin není v databázi – je to každý, jehož e-mail je v ADMIN_EMAILS (config.py).
+
+Obnova zapomenutého hesla:
+    User ─< PasswordReset (jednorázový odkaz z e-mailu; ukládá se jen otisk tokenu)
 """
 from datetime import date, datetime, timezone
 
@@ -257,4 +260,20 @@ class UnlimitedAccess(Base):
     granted_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PasswordReset(Base):
+    """Žádost o nové heslo. Uživatel dostane e-mailem odkaz s tokenem, platí 1 hodinu a jen jednou.
+
+    V databázi je jen SHA-256 otisk tokenu, ne token samotný – kdo by databázi ukradl,
+    odkazy z ní nesestaví (stejný princip jako u hesel).
+    """
+
+    __tablename__ = "password_resets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -100,3 +100,28 @@ def test_grant_by_email(client, admin, fake_ai, monkeypatch):  # noqa: F811
     r = client.post("/api/admin/unlimited", json={"email": "nikdo@example.com"}, headers=admin)
     assert r.status_code == 404
     assert "zaregistruje" in r.json()["detail"]
+
+
+def test_admin_deletes_user(client, admin, fake_ai, db_session_factory):  # noqa: F811
+    from app.models import Group, Subject, User
+
+    bob = register(client, email="bob@example.com", name="Bob")
+    bob_id = _id(client, bob)
+    assert _new_subject(client, bob).status_code == 201
+    group = client.post("/api/groups", json={"name": "4.A"}, headers=bob).json()
+
+    # nejdřív se nesmí dát smazat admin a ne-admin nesmí mazat nikoho
+    assert client.delete(f"/api/admin/users/{_id(client, admin)}", headers=admin).status_code == 409
+    assert client.delete(f"/api/admin/users/{bob_id}", headers=bob).status_code == 403
+
+    assert client.delete(f"/api/admin/users/{bob_id}", headers=admin).status_code == 204
+    assert client.delete(f"/api/admin/users/{bob_id}", headers=admin).status_code == 404
+
+    db = db_session_factory()
+    assert db.get(User, bob_id) is None
+    assert db.query(Subject).filter_by(user_id=bob_id).count() == 0  # témata smazala kaskáda
+    # třída, kde byl jediným učitelem, zmizela taky
+    assert db.get(Group, group["id"]) is None
+    db.close()
+    # smazaný uživatel se už nepřihlásí ani se starým tokenem
+    assert client.get("/api/auth/me", headers=bob).status_code == 401

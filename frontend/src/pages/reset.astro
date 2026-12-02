@@ -1,0 +1,69 @@
+---
+// nastaveni noveho hesla podle odkazu z e-mailu (/reset?token=...)
+import Layout from "../layouts/Layout.astro";
+---
+<Layout title="Nové heslo" auth={false}>
+  <div class="max-w-sm mx-auto mt-10">
+    <h1 class="text-2xl font-semibold mb-4">Nové heslo</h1>
+
+    <form id="reset-form" class="card p-5 space-y-4" novalidate>
+      <div>
+        <label class="label" for="password">Nové heslo</label>
+        <input class="input" id="password" type="password" maxlength="128" autocomplete="new-password" required />
+        <p class="text-xs text-muted mt-1">Minimálně 8 znaků</p>
+      </div>
+      <div>
+        <label class="label" for="password2">Nové heslo znovu</label>
+        <input class="input" id="password2" type="password" maxlength="128" autocomplete="new-password" required />
+      </div>
+      <p id="reset-error" class="text-sm text-weak" role="alert"></p>
+      <button class="btn-primary w-full" id="reset-submit">Uložit heslo</button>
+    </form>
+
+    <p class="text-sm text-muted mt-4 text-center">
+      <a href="/forgot" class="text-accent">Poslat nový odkaz</a> · <a href="/login" class="text-accent">Přihlášení</a>
+    </p>
+  </div>
+</Layout>
+
+<script>
+  import { api } from "../lib/api.js";
+  import { setSession } from "../lib/auth.js";
+  import { toast } from "../lib/dom.js";
+
+  const form = document.getElementById("reset-form");
+  const errorEl = document.getElementById("reset-error");
+  const submitBtn = document.getElementById("reset-submit");
+  const token = new URLSearchParams(location.search).get("token");
+
+  if (!token) {
+    errorEl.textContent = "V odkazu chybí kód. Otevři odkaz z e-mailu znovu, nebo si nech poslat nový.";
+    submitBtn.disabled = true;
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorEl.textContent = "";
+    const password = document.getElementById("password").value;
+    const password2 = document.getElementById("password2").value;
+    if (password.length < 8) {
+      errorEl.textContent = "Heslo musí mít aspoň 8 znaků.";
+      return;
+    }
+    if (password !== password2) {
+      errorEl.textContent = "Hesla se neshodují.";
+      return;
+    }
+    submitBtn.disabled = true;
+    try {
+      const res = await api("/api/auth/reset", { method: "POST", body: { token, password }, auth: false });
+      setSession(res.access_token, res.user); // po zmene hesla je uzivatel rovnou prihlaseny
+      toast("Heslo je změněné.", "success");
+      location.href = "/";
+    } catch (err) {
+      errorEl.textContent = err.message;
+      toast(err.message, "error");
+      submitBtn.disabled = false;
+    }
+  });
+</script>

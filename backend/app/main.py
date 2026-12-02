@@ -39,6 +39,7 @@ _FIELD_NAMES = {
     "name": "Název třídy",
     "code": "Kód třídy",
     "role": "Role",
+    "token": "Odkaz pro obnovu hesla",
 }
 
 

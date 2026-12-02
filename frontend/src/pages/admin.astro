@@ -78,6 +78,7 @@ import Layout from "../layouts/Layout.astro";
               <th class="px-3 py-2 font-medium text-right">XP</th>
               <th class="px-3 py-2 font-medium">Naposledy</th>
               <th class="px-3 py-2 font-medium">Přístup</th>
+              <th class="px-3 py-2"><span class="sr-only">Smazat</span></th>
             </tr>
           </thead>
           <tbody>
@@ -93,6 +94,9 @@ import Layout from "../layouts/Layout.astro";
                 <td class="px-3 py-2 text-right">${u.xp}</td>
                 <td class="px-3 py-2 whitespace-nowrap">${seen(u)}</td>
                 <td class="px-3 py-2 whitespace-nowrap">${access(u)}</td>
+                <td class="px-3 py-2 text-right whitespace-nowrap">
+                  ${u.is_admin ? "" : `<button class="delete-user text-sm text-muted hover:text-weak cursor-pointer" data-id="${u.id}">Smazat</button>`}
+                </td>
               </tr>`).join("")}
           </tbody>
         </table>
@@ -100,6 +104,36 @@ import Layout from "../layouts/Layout.astro";
       <p class="text-xs text-muted mt-2">„Naposledy“ se počítá od posledního spuštění serveru (drží se v paměti).</p>`;
 
     root.querySelectorAll(".unlimited").forEach((box) => box.addEventListener("change", toggle));
+    root.querySelectorAll(".delete-user").forEach((btn) => btn.addEventListener("click", removeUser));
+  }
+
+  // mazani na dve kliknuti: prvni klik se zepta, druhy (do 4 s) opravdu smaze
+  async function removeUser(e) {
+    const btn = e.currentTarget;
+    const id = Number(btn.dataset.id);
+    const user = users.find((u) => u.id === id);
+    if (!btn.dataset.armed) {
+      btn.dataset.armed = "1";
+      btn.textContent = "Opravdu smazat? Klikni znovu";
+      btn.classList.add("text-weak");
+      setTimeout(() => {
+        if (!btn.isConnected) return;
+        delete btn.dataset.armed;
+        btn.textContent = "Smazat";
+        btn.classList.remove("text-weak");
+      }, 4000);
+      return;
+    }
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/users/${id}`, { method: "DELETE" });
+      users = users.filter((u) => u.id !== id);
+      toast(`Účet ${user?.email ?? ""} je smazaný i se všemi jeho daty.`, "success");
+      render();
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message, "error");
+    }
   }
 
   async function toggle(e) {

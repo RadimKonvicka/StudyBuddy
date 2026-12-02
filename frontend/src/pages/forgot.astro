@@ -1,0 +1,59 @@
+---
+// zapomenute heslo: uzivatel zada e-mail a backend mu posle odkaz na nastaveni noveho hesla
+import Layout from "../layouts/Layout.astro";
+---
+<Layout title="Zapomenuté heslo" auth={false}>
+  <div class="max-w-sm mx-auto mt-10">
+    <h1 class="text-2xl font-semibold mb-4">Zapomenuté heslo</h1>
+
+    <form id="forgot-form" class="card p-5 space-y-4" novalidate>
+      <p class="text-sm text-muted">
+        Napiš e-mail, se kterým ses registroval. Pošleme ti odkaz, přes který si nastavíš nové heslo.
+      </p>
+      <div>
+        <label class="label" for="email">E-mail</label>
+        <input class="input" id="email" name="email" type="email" autocomplete="email" required />
+      </div>
+      <p id="forgot-error" class="text-sm text-weak" role="alert"></p>
+      <button class="btn-primary w-full" id="forgot-submit">Poslat odkaz</button>
+    </form>
+
+    <div id="forgot-done" class="card p-5 text-sm" hidden></div>
+
+    <p class="text-sm text-muted mt-4 text-center">
+      <a href="/login" class="text-accent">Zpět na přihlášení</a>
+    </p>
+  </div>
+</Layout>
+
+<script>
+  import { api } from "../lib/api.js";
+  import { toast } from "../lib/dom.js";
+
+  const form = document.getElementById("forgot-form");
+  const errorEl = document.getElementById("forgot-error");
+  const submitBtn = document.getElementById("forgot-submit");
+  const done = document.getElementById("forgot-done");
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorEl.textContent = "";
+    const email = document.getElementById("email").value.trim();
+    if (!email) {
+      errorEl.textContent = "Napiš svůj e-mail.";
+      return;
+    }
+    submitBtn.disabled = true;
+    try {
+      const res = await api("/api/auth/forgot", { method: "POST", body: { email }, auth: false });
+      // stejna hlaska pro existujici i neexistujici ucet (backend nic neprozradi)
+      form.hidden = true;
+      done.textContent = res.message;
+      done.hidden = false;
+    } catch (err) {
+      errorEl.textContent = err.message;
+      toast(err.message, "error");
+      submitBtn.disabled = false;
+    }
+  });
+</script>

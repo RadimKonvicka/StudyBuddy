@@ -23,6 +23,7 @@ const isReg = mode === "register";
       <input class="input" id="password" name="password" type="password" maxlength="128"
         autocomplete={isReg ? "new-password" : "current-password"} required />
       {isReg && <p class="text-xs text-muted mt-1">Minimálně 8 znaků</p>}
+      {!isReg && <a href="/forgot" class="inline-block text-xs text-accent mt-1">Zapomněl jsem heslo</a>}
     </div>
     <p id="auth-error" class="text-sm text-weak" role="alert"></p>
     <button class="btn-primary w-full" id="auth-submit">{isReg ? "Vytvořit účet" : "Přihlásit"}</button>

@@ -6,13 +6,13 @@ jen nastavením serveru. Všechny endpointy tu mají závislost `get_admin_user`
 import time
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import LAST_SEEN, get_admin_user
-from ..models import AiCall, Subject, UnlimitedAccess, User, utcnow
+from ..models import AiCall, Group, GroupMember, Subject, UnlimitedAccess, User, utcnow
 from ..schemas import AdminUserOut, UnlimitedEmailIn, UnlimitedIn
 
 router = APIRouter(prefix="/api/admin", tags=["Administrace"])
@@ -98,3 +98,34 @@ def grant_unlimited_by_email(
             "Uživatel s tímto e-mailem neexistuje. Ať se nejdřív zaregistruje.",
         )
     return _set_unlimited(db, user, True, admin)
+
+
+@router.delete("/users/{user_id}", status_code=204)
+def delete_user(user_id: int, _: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+    """Smaže uživatele i se vším, co mu patří (témata, testy, kartičky, záznamy o AI…).
+
+    Mazání zajistí databáze sama (ON DELETE CASCADE na všech cizích klíčích k users).
+    Třídy, kde byl jediným učitelem, smažeme taky – bez učitele by nikdo neviděl výsledky
+    ani nemohl třídu spravovat. Žákům v nich zůstanou jejich vlastní témata.
+    """
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Uživatel neexistuje.")
+    if user.is_admin:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Administrátora smazat nejde.")
+
+    teacher_of = db.scalars(
+        select(GroupMember.group_id).where(GroupMember.user_id == user.id, GroupMember.role == "teacher")
+    ).all()
+    for group_id in teacher_of:
+        teachers = db.scalar(
+            select(func.count()).select_from(GroupMember)
+            .where(GroupMember.group_id == group_id, GroupMember.role == "teacher")
+        )
+        if teachers == 1:
+            db.delete(db.get(Group, group_id))
+
+    db.delete(user)
+    db.commit()
+    LAST_SEEN.pop(user_id, None)
+    return Response(status_code=204)

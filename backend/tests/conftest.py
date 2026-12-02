@@ -46,6 +46,7 @@ def client(db_session_factory):
     app.dependency_overrides[get_db] = override
     auth_router._FAILED.clear()
     auth_router._REGISTERED.clear()
+    auth_router._RESET_REQUESTS.clear()
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()

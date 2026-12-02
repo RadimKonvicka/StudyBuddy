@@ -39,6 +39,16 @@ class Settings(BaseSettings):
     # a může ostatním dát neomezený přístup. V kódu ani v databázi není nikdo admin natvrdo.
     admin_emails: str = ""
 
+    # Odesílání e-mailů (odkaz na nové heslo). Pro Gmail: SMTP_USER = adresa Gmailu,
+    # SMTP_PASSWORD = „heslo aplikace“ (ne běžné heslo k Gmailu). Prázdné = e-maily se
+    # neposílají a odkaz se jen vypíše do logu serveru (hodí se pro vývoj na vlastním počítači).
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    # Adresa frontendu pro odkaz v e-mailu. Prázdné = první adresa z CORS_ORIGINS.
+    frontend_url: str = ""
+
     @model_validator(mode="after")
     def _check_production(self):
         # V produkci nesmí běžet s ukázkovým klíčem – kdokoli by si mohl podepsat vlastní token.
@@ -59,6 +69,11 @@ class Settings(BaseSettings):
     @property
     def admin_set(self) -> set[str]:
         return {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
+
+    @property
+    def frontend_base(self) -> str:
+        url = self.frontend_url or (self.cors_list[0] if self.cors_list else "http://localhost:4321")
+        return url.rstrip("/")
 
     @property
     def cors_list(self) -> list[str]:

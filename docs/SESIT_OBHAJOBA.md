@@ -250,7 +250,7 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 
 **Ochrana:** závislost `get_admin_user` v `deps.py`. Nepřihlášený dostane 401, přihlášený ne-admin 403. Odkaz „Admin“ v menu se ostatním skryje, ale skutečnou kontrolu dělá vždy backend – skrytí tlačítka není zabezpečení.
 
-**Heslo se nikdy neposílá** – ani admin nevidí heslo nebo jeho hash. V databázi je jen bcrypt hash, ze kterého heslo zpět získat nejde.
+**Heslo se nikdy neposílá** – ani admin nevidí heslo nebo jeho hash. V databázi je jen Argon2 hash (otisk), ze kterého heslo zpět získat nejde.
 
 **Rychlost:** počty témat a volání se počítají jedním dotazem s `GROUP BY` pro všechny uživatele, ne zvlášť pro každého (to by byl problém N+1 dotazů).
 
@@ -277,10 +277,70 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 
 **Proč není admin sloupec v databázi?** Nemáme migrace a hlavně: adminem se nejde stát žádnou cestou přes aplikaci, jen nastavením serveru.
 
-**Vidíte hesla uživatelů?** Ne. V databázi je jen bcrypt hash a API ho nevrací ani adminovi.
+**Vidíte hesla uživatelů?** Ne. V databázi je jen Argon2 hash (otisk) a API ho nevrací ani adminovi.
 
 **Jak poznáte, kdo je přihlášený?** Přesně nijak, JWT je bezstavový. Měřím poslední aktivitu: kdo poslal požadavek za posledních 5 minut, je online.
 
 **Stačí skrýt odkaz Admin?** Ne. Odkaz je jen pohodlí, ochranu dělá backend (`get_admin_user` → 403).
 
 **Tahák:** Admin je každý, jehož e-mail je v `ADMIN_EMAILS` na serveru. Admin a uživatelé v tabulce `unlimited_access` nemají limity. Na stránce `/admin` vidím všechny uživatele, kolik používají AI a kdo byl aktivní za posledních 5 minut, a jedním zaškrtnutím dám komukoli přístup bez limitů.
+
+## 8. Smazání uživatele a zapomenuté heslo
+
+### Krok 13: Admin smaže uživatele (`DELETE /api/admin/users/{id}`)
+
+**Co:** na stránce `/admin` je u každého uživatele (kromě admina) tlačítko **Smazat**. První klik se zeptá „Opravdu smazat?“, druhý do 4 sekund účet opravdu smaže.
+
+**Jak:** backend smaže řádek v `users` a databáze sama smaže všechno, co k němu patří – témata, podtémata, testy, výklady, kartičky, podklady, záznamy o AI, členství ve třídách. Zajišťuje to `ON DELETE CASCADE` na cizích klíčích. Třídy, kde byl uživatel jediným učitelem, se smažou taky, protože bez učitele by je nikdo nespravoval. Žákům v nich zůstanou jejich vlastní témata.
+
+**Proč takhle:**
+
+- **Kaskáda v databázi** – nemusím v kódu ručně mazat každou tabulku a nic se nezapomene. Bez kaskády by v databázi zůstala „osiřelá“ data.
+- **Admina smazat nejde (409)** – aby se admin omylem nesmazal sám a aplikace nezůstala bez správce.
+- **Dvě kliknutí** – mazání nejde vrátit, takže chráním proti překliknutí.
+- **Starý token přestane fungovat** – po smazání `get_current_user` uživatele nenajde a vrátí 401.
+
+### Krok 14: Zapomenuté heslo (`/forgot` → e-mail → `/reset`)
+
+**Jak to probíhá:**
+
+1. Na přihlášení klikne uživatel na **Zapomněl jsem heslo** a napíše e-mail (`POST /api/auth/forgot`).
+2. Backend vygeneruje náhodný token (`secrets.token_urlsafe(32)` = 256 bitů náhody) a uloží si jen jeho **SHA-256 otisk** s platností 1 hodina.
+3. Na e-mail pošle odkaz `…/reset?token=…` přes Gmail (SMTP se šifrováním STARTTLS).
+4. Uživatel otevře odkaz, napíše nové heslo dvakrát (`POST /api/auth/reset`).
+5. Backend najde otisk tokenu, zkontroluje platnost, uloží nové heslo (Argon2 hash), token smaže a uživatele rovnou přihlásí.
+
+**Bezpečnostní rozhodnutí (na tohle se komise ráda ptá):**
+
+| Rozhodnutí | Proč |
+| --- | --- |
+| Odpověď je vždy stejná, ať účet existuje nebo ne | Jinak by šlo zkoušením e-mailů zjistit, kdo má účet (tzv. enumerace účtů) |
+| E-mail se posílá na pozadí (`BackgroundTasks`) | Odeslání trvá 1–2 s. Kdyby se čekalo, podle rychlosti odpovědi by šlo poznat, jestli účet existuje |
+| V DB je jen otisk tokenu, ne token | Kdo by ukradl databázi, odkazy z ní nesestaví – stejný princip jako u hesel |
+| Odkaz platí 1 hodinu a jen jednou | Starý odkaz v e-mailu nejde zneužít později |
+| Nová žádost zruší starší odkazy | Platí vždy jen ten nejnovější odkaz |
+| Max. 5 žádostí za hodinu z jedné IP | Nejde zahltit cizí schránku e-maily |
+| Gmail „heslo aplikace“ v `.env` / na Renderu | Do kódu ani na GitHub se heslo nikdy nedostane |
+
+**Proč SHA-256 a ne Argon2 u tokenu?** Argon2 je záměrně pomalý, protože hesla vymýšlejí lidé a dají se hádat. Token je 256 bitů náhody – uhodnout ho nejde, takže stačí rychlý SHA-256 a token jde v databázi rovnou vyhledat.
+
+**Bez nastaveného SMTP** (vývoj na vlastním počítači) se e-mail neposílá a odkaz se vypíše do terminálu, kde běží backend.
+
+**Slabina, kterou je dobré přiznat:** po změně hesla zůstávají platné staré přihlašovací tokeny (JWT) až do vypršení (7 dní), protože JWT je bezstavový. Řešení by byl sloupec „heslo změněno v“ a kontrola v `get_current_user` – kvůli chybějícím migracím jsem to nedělal.
+
+### Testy (`tests/test_password_reset.py` 4 testy, `test_admin.py` +1, celkem 76 testů prošlo)
+
+- Stejná odpověď pro existující i neexistující e-mail, e-mail dostane jen existující účet.
+- Celý průchod: žádost → token z e-mailu → nové heslo funguje, staré ne, odkaz podruhé nefunguje.
+- Starší odkaz po nové žádosti neplatí, odkaz po hodině vyprší.
+- Krátké heslo (422), 6. žádost za hodinu (429).
+- Admin smaže uživatele: zmizí jeho témata i třída, kde byl jediným učitelem, starý token vrací 401. Admina smazat nejde (409), ne-admin nemůže mazat (403).
+- E-maily se v testech neposílají – funkce `send_email` se nahradí seznamem „odeslaných“ zpráv.
+
+### Otázky
+
+**Můžete zjistit heslo uživatele, když ho zapomene?** Ne. V databázi je jen Argon2 hash a ten nejde převést zpátky na heslo. Uživatel si proto nastaví nové přes odkaz z e-mailu.
+
+**Co když někdo zadá cizí e-mail?** Odkaz přijde majiteli schránky, ne jemu. Útočník se dozví jen obecnou hlášku, ze které nepozná ani to, jestli účet existuje.
+
+**Tahák:** Zapomenuté heslo: uživatel zadá e-mail, backend uloží otisk náhodného tokenu platného hodinu a pošle odkaz přes Gmail. Odpověď je vždy stejná, aby nešlo zjistit, kdo má účet. Odkaz jde použít jen jednou. Admin může uživatele smazat a databáze kaskádou smaže všechna jeho data.
