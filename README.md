@@ -33,6 +33,7 @@ Hlavním záměrem projektu je **vytvořit funkční webovou aplikaci**, která 
 | Třídy: učitel založí třídu, žáci se připojí kódem, učitel vidí jejich témata, zvládnutí a odpovědi v testech (víc učitelů v jedné třídě) | ✅ Hotovo |
 | Automatické testy backendu (pytest, AI v testech nahrazená) | ✅ Hotovo |
 | Nahrávání vlastních podkladů (PDF/DOCX/PPTX/TXT) – podtémata, výklad, kartičky i testy 1:1 podle nich | ✅ Hotovo |
+| Fotky podkladů (vyfocení sešitu na mobilu nebo fotky z galerie) – text z nich přepíše AI | ✅ Hotovo |
 | Nasazení online (Render + databáze Neon) – konfigurace v `render.yaml` | ✅ Připraveno |
 
 > Pro generování obsahu je potřeba klíč Google Gemini v `backend/.env` (`GEMINI_API_KEY`), získáš ho na https://aistudio.google.com/apikey.
@@ -44,7 +45,7 @@ Hlavním záměrem projektu je **vytvořit funkční webovou aplikaci**, která 
 Projekt je realizován v logických návazných krocích, které vedou od zpracování dat až po finální uživatelské rozhraní:
 
 1. **Vstup a extrakce dat:**
-   Uživatel nahraje až 5 souborů (PDF/DOCX/PPTX/TXT, max. 10 MB). Backend je přijme a pomocí knihoven `pypdf`, `python-docx` a `python-pptx` z nich extrahuje čistý text (včetně tabulek a poznámek řečníka v prezentaci). Ukládá se jen text, ne celý soubor. AI pak smí používat výhradně informace z podkladů a ke každé otázce uvede citát z podkladů, ze kterého správná odpověď plyne.
+   Uživatel nahraje až 5 souborů (PDF/DOCX/PPTX/TXT nebo fotky, max. 10 MB; admin a uživatelé s neomezeným přístupem bez omezení). Backend je přijme a pomocí knihoven `pypdf`, `python-docx` a `python-pptx` z nich extrahuje čistý text (včetně tabulek a poznámek řečníka v prezentaci). Text z fotek (i ručně psaný) přepíše Gemini, prohlížeč fotky předtím zmenší. Ukládá se jen text, ne celý soubor. AI pak smí používat výhradně informace z podkladů a ke každé otázce uvede citát z podkladů, ze kterého správná odpověď plyne.
 2. **Sémantické zpracování a AI Prompting:**
    Extrahovaný text je odeslán přes API do jazykového modelu Google Gemini 3.5 Flash-Lite (při výpadku se automaticky použije záložní model Gemini 3.6 Flash). Pomocí přesně definovaných výzev (*promptů*) AI vygeneruje odpověď ve formátu JSON (otázky, možnosti, správné odpovědi, klíčové body).
 3. **Uložení a správa dat:**
