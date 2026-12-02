@@ -1,6 +1,6 @@
 // Uložení přihlášení v prohlížeči.
 // JWT držíme v localStorage a posíláme v hlavičce Authorization. Cookie by mezi doménami
-// Vercel (frontend) a Render (backend) narážela na blokování cookies třetích stran.
+// frontendu a backendu (dvě různé adresy na Renderu) narážela na blokování cookies třetích stran.
 
 const TOKEN_KEY = "sb_token";
 const USER_KEY = "sb_user";
