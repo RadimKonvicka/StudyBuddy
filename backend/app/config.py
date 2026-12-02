@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
+    # Brevo (brevo.com) – posílá e-maily přes HTTPS. Render na bezplatném plánu SMTP blokuje,
+    # proto se online používá tohle. Když je klíč vyplněný, má přednost před SMTP.
+    brevo_api_key: str = ""
+    mail_from: str = ""  # odesílatel ověřený v Brevo (prázdné = SMTP_USER)
     # Adresa frontendu pro odkaz v e-mailu. Prázdné = první adresa z CORS_ORIGINS.
     frontend_url: str = ""
 

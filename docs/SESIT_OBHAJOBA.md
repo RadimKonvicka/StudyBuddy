@@ -324,7 +324,9 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 
 **Proč SHA-256 a ne Argon2 u tokenu?** Argon2 je záměrně pomalý, protože hesla vymýšlejí lidé a dají se hádat. Token je 256 bitů náhody – uhodnout ho nejde, takže stačí rychlý SHA-256 a token jde v databázi rovnou vyhledat.
 
-**Bez nastaveného SMTP** (vývoj na vlastním počítači) se e-mail neposílá a odkaz se vypíše do terminálu, kde běží backend.
+**Online přes Brevo:** Render na bezplatném plánu blokuje SMTP porty (chyba „Network is unreachable“). Proto backend umí posílat e-maily i přes **Brevo** – e-mailovou službu s HTTPS API (stejný protokol jako web, ten Render neblokuje). Když je nastavené `BREVO_API_KEY`, použije se Brevo, jinak Gmail přes SMTP. Odesílatel musí být v Brevo ověřený, aby e-maily nekončily ve spamu a nešlo se vydávat za cizí adresu.
+
+**Bez nastaveného e-mailu** (vývoj na vlastním počítači) se e-mail neposílá a odkaz se vypíše do terminálu, kde běží backend.
 
 **Slabina, kterou je dobré přiznat:** po změně hesla zůstávají platné staré přihlašovací tokeny (JWT) až do vypršení (7 dní), protože JWT je bezstavový. Řešení by byl sloupec „heslo změněno v“ a kontrola v `get_current_user` – kvůli chybějícím migracím jsem to nedělal.
 
