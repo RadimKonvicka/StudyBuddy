@@ -217,9 +217,17 @@ class ReviewCard(FlashcardOut):
     subtopic_name: str
 
 
+class ReviewSubject(BaseModel):
+    """Téma ve výběru u opakování – kolik kartiček z něj je dnes potřeba zopakovat."""
+    id: int
+    title: str
+    due: int
+
+
 class ReviewOut(BaseModel):
     cards: list[ReviewCard]
-    due_total: int
+    due_total: int  # počet zaplých kartiček ve vybraných tématech
+    subjects: list[ReviewSubject] = []  # všechna témata uživatele s počty (pro zaškrtávátka)
 
 
 class ReviewIn(BaseModel):

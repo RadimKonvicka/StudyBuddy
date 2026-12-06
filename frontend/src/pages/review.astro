@@ -1,5 +1,5 @@
 ---
-// opakovani karticek (Leitneruv system): ukaz otazku → odpoved → vedel / nevedel
+// opakovani karticek (Leitneruv system): vyber temat → otazka → odpoved → vedel / nevedel
 import Layout from "../layouts/Layout.astro";
 ---
 <Layout title="Opakování">
@@ -19,6 +19,67 @@ import Layout from "../layouts/Layout.astro";
   let revealed = false;
   let busy = false;
   const stats = { done: 0, known: 0, xp: 0 };
+
+  // --- Vyber temat: opakuji se jen karticky ze zaskrtnutych temat ---
+  const STORE_KEY = "sb_review_subjects";
+  let subjects = []; // vsechna temata uzivatele s poctem karticek na dnes
+  let selected = []; // ID vybranych temat (prazdne = vsechna)
+  const fromUrl = Number(new URLSearchParams(location.search).get("subject")) || null;
+
+  function loadSaved() {
+    try {
+      return JSON.parse(localStorage.getItem(STORE_KEY)) || null;
+    } catch {
+      return null;
+    }
+  }
+  function save(ids) {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(ids));
+    } catch {}
+  }
+
+  function renderPicker() {
+    const withCards = subjects.filter((s) => s.due > 0);
+    const saved = loadSaved();
+    // predvyplnime posledni volbu; kdyz zadna neni (nebo z ni nic nezbylo), zaskrtneme vse
+    let checked = new Set((Array.isArray(saved) ? saved : []).filter((id) => withCards.some((s) => s.id === id)));
+    if (!checked.size) checked = new Set(withCards.map((s) => s.id));
+
+    root.innerHTML = `
+      <h1 class="text-2xl font-semibold">Co chceš opakovat?</h1>
+      <p class="text-muted mt-1">Zaškrtni témata, ze kterých chceš kartičky.</p>
+      <div class="flex gap-3 text-sm mt-4">
+        <button id="all" class="text-accent hover:underline cursor-pointer">Vybrat vše</button>
+        <button id="none" class="text-muted hover:underline cursor-pointer">Zrušit výběr</button>
+      </div>
+      <div class="card divide-y divide-line mt-2">
+        ${subjects.map((s) => `
+          <label class="flex items-center gap-3 p-3 ${s.due ? "cursor-pointer hover:bg-surface-2" : "opacity-50"}">
+            <input type="checkbox" class="accent-accent" value="${s.id}" ${s.due ? "" : "disabled"} ${checked.has(s.id) ? "checked" : ""} />
+            <span class="flex-1 min-w-0 truncate">${esc(s.title)}</span>
+            <span class="text-sm text-muted tabular-nums">${s.due ? `${s.due} ${plural(s.due, "kartička", "kartičky", "kartiček")}` : "nic na dnes"}</span>
+          </label>`).join("")}
+      </div>
+      <button id="start" class="btn-primary w-full mt-4"></button>`;
+
+    const boxes = [...root.querySelectorAll("input[type=checkbox]:not(:disabled)")];
+    const start = document.getElementById("start");
+    const update = () => {
+      const n = boxes.filter((b) => b.checked).reduce((sum, b) => sum + subjects.find((s) => s.id === Number(b.value)).due, 0);
+      start.disabled = n === 0;
+      start.textContent = n ? `Začít opakovat (${n} ${plural(n, "kartička", "kartičky", "kartiček")})` : "Vyber aspoň jedno téma";
+    };
+    boxes.forEach((b) => b.addEventListener("change", update));
+    document.getElementById("all").addEventListener("click", () => { boxes.forEach((b) => (b.checked = true)); update(); });
+    document.getElementById("none").addEventListener("click", () => { boxes.forEach((b) => (b.checked = false)); update(); });
+    start.addEventListener("click", () => {
+      selected = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+      save(selected);
+      load();
+    });
+    update();
+  }
 
   function renderCard() {
     const card = queue[0];
@@ -87,10 +148,12 @@ import Layout from "../layouts/Layout.astro";
           : `<p class="text-muted mt-2">Kartičky vznikají k výkladům podtémat. Další opakování se ti objeví, až přijde jejich čas.</p>`}
         <div class="flex flex-wrap justify-center gap-2 mt-4">
           ${more ? `<button id="more" class="btn-primary">Načíst další kartičky</button>` : ""}
+          ${subjects.filter((s) => s.due > 0).length > 1 ? `<button id="change" class="btn-ghost">Změnit výběr témat</button>` : ""}
           <a href="/" class="btn-ghost">Zpět na přehled</a>
         </div>
       </div>`;
     document.getElementById("more")?.addEventListener("click", load);
+    document.getElementById("change")?.addEventListener("click", renderPicker);
   }
 
   // klavesy: mezernik = ukazat odpoved, 1 = nevedel, 2 = vedel
@@ -101,16 +164,42 @@ import Layout from "../layouts/Layout.astro";
     else if (revealed && e.key === "2") answer(true);
   });
 
+  /** Nacte karticky z vybranych temat (prazdny vyber = vsechna). */
   async function load() {
     try {
-      const res = await api("/api/review");
+      const query = selected.map((id) => `subject_id=${id}`).join("&");
+      const res = await api(`/api/review${query ? `?${query}` : ""}`);
       queue = res.cards;
       dueTotal = res.due_total;
+      subjects = res.subjects;
       renderCard();
     } catch (err) {
       root.innerHTML = `<p class="text-weak">${esc(err.message)}</p>`;
     }
   }
 
-  load();
+  /** Start: z detailu tematu (?subject=ID) rovnou to tema; kdyz ma karticky jen jedno tema, taky
+   *  rovnou; jinak nejdriv vyber temat. Prvni dotaz bez filtru vrati pocty pro vsechna temata. */
+  async function start() {
+    try {
+      const res = await api("/api/review");
+      subjects = res.subjects;
+      const withCards = subjects.filter((s) => s.due > 0);
+      if (fromUrl) {
+        selected = [fromUrl];
+        return load();
+      }
+      if (withCards.length <= 1) {
+        selected = [];
+        queue = res.cards;
+        dueTotal = res.due_total;
+        return renderCard();
+      }
+      renderPicker();
+    } catch (err) {
+      root.innerHTML = `<p class="text-weak">${esc(err.message)}</p>`;
+    }
+  }
+
+  start();
 </script>

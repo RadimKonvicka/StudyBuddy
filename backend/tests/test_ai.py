@@ -209,3 +209,27 @@ def test_fotky_bez_textu(fake_gemini):
         ai.read_photos(PHOTOS)
     assert exc.value.status == 422 and "fotkách" in exc.value.message
     assert [m for m, _ in client.calls] == [PRIMARY, PRIMARY, FALLBACK, FALLBACK]
+
+
+# --- Rozšíření plánu o nové podklady --------------------------------------------------------
+
+def test_extend_plan_zahodi_duplicity_a_hlida_strop(fake_gemini):
+    reply = (
+        '{"subtopics": [{"name": "  Dýchání ", "description": "a"}, {"name": "základy", "description": "b"},'
+        ' {"name": "Dýchání", "description": "c"}, {"name": "", "description": "d"},'
+        ' {"name": "Kvašení", "description": "e"}], "questions": []}'
+    )
+    client = fake_gemini(ok_response(reply))
+    plan = ai.extend_plan("Biologie", "", ["Základy"], "=== Soubor: a.txt ===\nDýchání a kvašení")
+    assert [s.name for s in plan.subtopics] == ["Dýchání", "Kvašení"]
+    assert "Základy" in client.contents[0]  # AI ví, co už v plánu je
+
+    fake_gemini(ok_response(reply))
+    plan = ai.extend_plan("Biologie", "", [f"P{i}" for i in range(14)], "text")
+    assert len(plan.subtopics) == 1  # strop 15 podtémat celkem
+
+
+def test_extend_plan_plny_plan_nevola_ai(fake_gemini):
+    client = fake_gemini()
+    assert ai.extend_plan("Biologie", "", [f"P{i}" for i in range(15)], "text").subtopics == []
+    assert client.calls == []

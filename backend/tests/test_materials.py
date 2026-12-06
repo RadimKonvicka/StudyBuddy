@@ -297,3 +297,75 @@ def test_neomezeny_pristup_bez_limitu_nahravani(client, admin, auth_headers, fak
     monkeypatch.setattr(get_settings(), "max_upload_mb", 0)
     r = upload(client, auth_headers, files)
     assert r.status_code == 201, r.text
+
+
+# --- API: přidání podkladů k existujícímu tématu --------------------------------------------
+
+def add(client, headers, subject_id, files):
+    return client.post(
+        f"/api/subjects/{subject_id}/materials", files=[("files", f) for f in files], headers=headers
+    )
+
+
+MORE = ("Dýchání probíhá v mitochondriích. Glukóza se štěpí na oxid uhličitý a vodu. " * 3).encode()
+
+
+def test_pridani_podkladu_doplni_podtemata_na_konec(client, auth_headers, fake_ai):
+    subject = upload(client, auth_headers, [("bio.docx", make_docx(), DOCX)]).json()
+    first = subject["subtopics"][0]["id"]
+    client.post(f"/api/subtopics/{first}/lesson", headers=auth_headers)
+
+    r = add(client, auth_headers, subject["id"], [("dychani.txt", MORE, "text/plain")])
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert [m["filename"] for m in out["materials"]] == ["bio.docx", "dychani.txt"]
+    assert [s["name"] for s in out["subtopics"]] == ["Podtéma 0", "Podtéma 1", "Podtéma 2", "Nové podtéma"]
+    # AI dostala stávající podtémata a jen NOVÉ podklady
+    assert fake_ai["extend"]["existing"] == ["Podtéma 0", "Podtéma 1", "Podtéma 2"]
+    assert "mitochondriích" in fake_ai["extend"]["material"]
+    assert "Chlorofyl" not in fake_ai["extend"]["material"]
+    # staré věci zůstaly: výklad i kartičky
+    lesson = client.get(f"/api/subtopics/{first}", headers=auth_headers).json()
+    assert lesson["content"] and len(lesson["flashcards"]) == 3
+    # další výklad už pracuje se všemi podklady
+    client.post(f"/api/subtopics/{out['subtopics'][-1]['id']}/lesson", headers=auth_headers)
+    assert "Chlorofyl" in fake_ai["lesson"]["material"] and "mitochondriích" in fake_ai["lesson"]["material"]
+
+
+def test_podklady_k_tematu_z_nazvu(client, auth_headers, fake_ai):
+    subject = client.post("/api/subjects", json={"title": "Biologie", "level": ""}, headers=auth_headers).json()
+    assert not subject["from_materials"]
+    out = add(client, auth_headers, subject["id"], [("dychani.txt", MORE, "text/plain")]).json()
+    assert out["from_materials"] and len(out["subtopics"]) == 4
+
+
+def test_ai_nic_nepridala_podklady_se_ulozi(client, auth_headers, fake_ai, monkeypatch):
+    monkeypatch.setattr(ai, "extend_plan", lambda *a: ai.AIPlan(subtopics=[]))
+    subject = upload(client, auth_headers, [("bio.docx", make_docx(), DOCX)]).json()
+    out = add(client, auth_headers, subject["id"], [("dychani.txt", MORE, "text/plain")]).json()
+    assert len(out["materials"]) == 2 and len(out["subtopics"]) == 3
+
+
+def test_cizi_tema_404_a_nezapocita_se(client, auth_headers, fake_ai):
+    from app import database
+    from app.models import AiCall
+
+    subject = upload(client, auth_headers, [("bio.docx", make_docx(), DOCX)]).json()
+    other = register(client, email="bob@example.com", name="Bob")
+    assert add(client, other, subject["id"], [("a.txt", MORE, "text/plain")]).status_code == 404
+    with database.SessionLocal() as db:
+        assert db.query(AiCall).count() == 1  # jen vytvoření tématu
+
+
+def test_plne_tema_422(client, auth_headers, fake_ai, monkeypatch):
+    subject = upload(client, auth_headers, [("bio.docx", make_docx(), DOCX)]).json()
+    used = sum(m["chars"] for m in subject["materials"])
+    monkeypatch.setattr(get_settings(), "max_text_chars", used + 10)
+    r = add(client, auth_headers, subject["id"], [("a.txt", MORE, "text/plain")])
+    assert r.status_code == 422 and "maximum podkladů" in r.json()["detail"]
+
+
+def test_malo_textu_422(client, auth_headers, fake_ai):
+    subject = upload(client, auth_headers, [("bio.docx", make_docx(), DOCX)]).json()
+    r = add(client, auth_headers, subject["id"], [("a.txt", b"kratke", "text/plain")])
+    assert r.status_code == 422

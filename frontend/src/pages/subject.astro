@@ -10,7 +10,9 @@ import Layout from "../layouts/Layout.astro";
 
 <script>
   import { api } from "../lib/api.js";
-  import { esc, toast } from "../lib/dom.js";
+  import { getUser } from "../lib/auth.js";
+  import { esc, plural, toast } from "../lib/dom.js";
+  import { filePicker, limitsText, uploadTimeout } from "../lib/files.js";
   import { AI_TIMEOUT, aiLoading, idFromUrl, masteryBar } from "../lib/learning.js";
 
   const root = document.getElementById("subject");
@@ -41,16 +43,28 @@ import Layout from "../layouts/Layout.astro";
         ? "Seřazeno od základů. Ke každému podtématu si přečti výklad a pak se procvič testem."
         : "Podtémata, která test prověří.";
 
+    const cards = subject.subtopics.reduce((n, s) => n + s.cards, 0);
     root.innerHTML = `
       <a href="/" class="text-sm text-muted hover:text-ink">← Přehled</a>
       <h1 class="text-2xl font-semibold mt-1">${esc(subject.title)}</h1>
       ${subject.level ? `<p class="text-sm text-muted">${esc(subject.level)}</p>` : ""}
-      ${subject.materials.length ? `
-        <div class="card p-3 mt-3 text-sm">
-          <div class="font-medium">Podle tvých podkladů</div>
-          <div class="text-muted">${subject.materials.map((m) => esc(m.filename)).join(", ")}</div>
-          ${subject.materials_truncated ? `<div class="text-mid mt-1">Podklady byly moc dlouhé, AI pracuje jen s jejich větší částí.</div>` : ""}
-        </div>` : ""}
+      <div class="card p-3 mt-3 text-sm">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="min-w-0">
+            ${subject.materials.length ? `
+              <div class="font-medium">Podle tvých podkladů</div>
+              <div class="text-muted">${subject.materials.map((m) => esc(m.filename)).join(", ")}</div>
+              ${subject.materials_truncated ? `<div class="text-mid mt-1">Podklady byly moc dlouhé, AI pracuje jen s jejich větší částí.</div>` : ""}` : `
+              <div class="font-medium">Bez vlastních podkladů</div>
+              <div class="text-muted">Výklad a testy jsou podle znalostí AI. Nahraj svoje zápisky a budou podle nich.</div>`}
+          </div>
+          <div class="flex flex-wrap gap-2">
+            ${cards ? `<a href="/review?subject=${subject.id}" class="btn-ghost">Opakovat kartičky</a>` : ""}
+            <button id="add-toggle" class="btn-ghost">${addOpen ? "Zavřít" : "Přidat podklady"}</button>
+          </div>
+        </div>
+        <div id="add-box" ${addOpen ? "" : "hidden"}>${addForm()}</div>
+      </div>
 
       ${subject.entry_done ? overall() : subject.entry_skipped ? (overall() || `
         <div class="card p-5 mt-4 border-accent">
@@ -99,6 +113,82 @@ import Layout from "../layouts/Layout.astro";
       btn.addEventListener("click", () => practice(Number(btn.dataset.practice))),
     );
     setupDelete();
+    setupAdd();
+  }
+
+  // --- Pridani podkladu k tematu: AI z nich doplni podtemata, ktera v planu chybi ---
+  let addOpen = false;
+
+  function addForm() {
+    return `
+      <form id="add-form" class="border-t border-line mt-3 pt-3 space-y-2" novalidate>
+        <p class="text-muted">Nahraj další zápisky, prezentaci nebo fotky. Co v plánu ještě chybí, přibude jako nová podtémata na konec. Dosavadní výklady, kartičky ani výsledky se nezmění.</p>
+        <label id="add-drop" for="add-files"
+          class="flex flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed border-line bg-surface-2 px-4 py-5 text-center cursor-pointer hover:border-accent">
+          <span class="font-medium">Přetáhni sem soubory nebo klikni a vyber</span>
+          <span class="text-xs text-muted">PDF, Word (DOCX), PowerPoint (PPTX), TXT nebo fotky · ${limitsText(getUser()?.unlimited)}</span>
+        </label>
+        <input id="add-files" type="file" multiple class="sr-only" accept=".pdf,.docx,.pptx,.txt,.md,image/*,.heic,.heif" />
+        <div class="flex gap-2">
+          <label for="add-camera" class="btn-ghost flex-1 pointer-fine:hidden">Vyfotit</label>
+          <label for="add-gallery" class="btn-ghost flex-1">Vybrat fotky</label>
+        </div>
+        <input id="add-camera" type="file" accept="image/*" capture="environment" class="sr-only" />
+        <input id="add-gallery" type="file" accept="image/*,.heic,.heif" multiple class="sr-only" />
+        <ul id="add-list" class="space-y-1"></ul>
+        <p id="add-error" class="text-weak" role="alert"></p>
+        <button id="add-submit" class="btn-primary w-full" disabled>Přidat podklady k tématu</button>
+      </form>`;
+  }
+
+  function setupAdd() {
+    document.getElementById("add-toggle").addEventListener("click", () => {
+      addOpen = !addOpen;
+      render();
+    });
+    if (!addOpen) return;
+    const box = document.getElementById("add-box");
+    const errorEl = document.getElementById("add-error");
+    const submit = document.getElementById("add-submit");
+    const picker = filePicker({
+      inputs: ["add-files", "add-camera", "add-gallery"].map((id) => document.getElementById(id)),
+      drop: document.getElementById("add-drop"),
+      list: document.getElementById("add-list"),
+      onError: (text) => (errorEl.textContent = text),
+      onChange: (files) => (submit.disabled = !files.length),
+      isUnlimited: () => Boolean(getUser()?.unlimited),
+    });
+
+    document.getElementById("add-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const files = picker.files;
+      if (!files.length) return;
+      const form = document.getElementById("add-form");
+      const data = new FormData();
+      for (const f of files) data.append("files", f);
+      // behem cekani schovame jen formular, aby se pri chybe nemuselo vybirat znovu
+      form.hidden = true;
+      box.insertAdjacentHTML("beforeend", `<div id="add-loading">${aiLoading("Čtu nové podklady a doplňuji studijní plán")}</div>`);
+      const before = subject.subtopics.length;
+      try {
+        subject = await api(`/api/subjects/${subjectId}/materials`, {
+          method: "POST",
+          form: data,
+          timeout: uploadTimeout(files, AI_TIMEOUT),
+        });
+        const added = subject.subtopics.length - before;
+        toast(added
+          ? `Přidáno ${added} ${plural(added, "nové podtéma", "nová podtémata", "nových podtémat")}.`
+          : "Podklady jsou uložené. Nové podtéma nebylo potřeba, učivo patří k těm stávajícím.");
+        addOpen = false;
+        render();
+      } catch (err) {
+        document.getElementById("add-loading")?.remove();
+        form.hidden = false;
+        errorEl.textContent = err.message;
+        toast(err.message, "error"); // např. vyčerpaný limit AI (429) nebo moc velký soubor
+      }
+    });
   }
 
   async function practice(subtopicId) {

@@ -1,7 +1,7 @@
 """Opakování kartiček (Leitnerův systém)."""
 from datetime import date
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from ..database import get_db
 from ..deps import get_current_user
 from ..models import Flashcard, Subject, Subtopic, User
 from ..progress import XP_CARD_KNOWN, XP_CARD_UNKNOWN, award_xp, next_review
-from ..schemas import ReviewCard, ReviewIn, ReviewOut, ReviewResult, UserOut
+from ..schemas import ReviewCard, ReviewIn, ReviewOut, ReviewResult, ReviewSubject, UserOut
 
 router = APIRouter(tags=["Opakování"])
 
@@ -18,18 +18,40 @@ BATCH = 30  # kolik kartiček poslat najednou
 
 
 @router.get("/api/review", response_model=ReviewOut)
-def due_cards(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Kartičky, které je dnes potřeba zopakovat – nejdřív ty z nejnižších krabiček."""
+def due_cards(
+    subject_id: list[int] = Query([]),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Kartičky, které je dnes potřeba zopakovat – nejdřív ty z nejnižších krabiček.
+
+    `subject_id` (i víckrát) = opakovat jen vybraná témata; bez něj se berou všechna.
+    Podmínka `Subject.user_id == user.id` zůstává vždy, takže cizí ID prostě nic nevrátí.
+    """
+    today = date.today()
     due = (
         select(Flashcard)
         .join(Subtopic, Flashcard.subtopic_id == Subtopic.id)
         .join(Subject, Subtopic.subject_id == Subject.id)
-        .where(Subject.user_id == user.id, Flashcard.due_date <= date.today())
+        .where(Subject.user_id == user.id, Flashcard.due_date <= today)
     )
+    if subject_id:
+        due = due.where(Subject.id.in_(subject_id))
     total = db.scalar(select(func.count()).select_from(due.subquery()))
     cards = db.scalars(due.order_by(Flashcard.box, Flashcard.due_date, Flashcard.id).limit(BATCH))
+
+    # počty pro výběr témat: jeden dotaz s GROUP BY přes všechna témata uživatele
+    counts = db.execute(
+        select(Subject.id, Subject.title, func.count(Flashcard.id))
+        .join(Subtopic, Subtopic.subject_id == Subject.id, isouter=True)
+        .join(Flashcard, (Flashcard.subtopic_id == Subtopic.id) & (Flashcard.due_date <= today), isouter=True)
+        .where(Subject.user_id == user.id)
+        .group_by(Subject.id, Subject.title)
+        .order_by(Subject.id.desc())
+    )
     return ReviewOut(
         due_total=total or 0,
+        subjects=[ReviewSubject(id=i, title=t, due=n) for i, t, n in counts],
         cards=[
             ReviewCard(
                 id=c.id,

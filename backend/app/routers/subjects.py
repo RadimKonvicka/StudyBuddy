@@ -171,31 +171,16 @@ def _photo_batches(photos: list[tuple[str, bytes, str]]):
         yield batch
 
 
-@router.post("/api/subjects/upload", response_model=SubjectOut, status_code=201)
-def create_subject_from_files(
-    files: list[UploadFile] = File(...),
-    title: str = Form(""),
-    level: str = Form(""),
-    skip_entry: bool = Form(False),
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Uživatel nahraje své podklady nebo fotky → AI z nich (a jen z nich) připraví podtémata a vstupní test.
+def _read_files(files: list[UploadFile], user: User) -> list[tuple[str, str]]:
+    """Přečte nahrané soubory → seznam (název, text). Společné pro nové téma i přidání podkladů.
 
     Text z dokumentů přečte Python, text z fotek přepíše AI (`ai.read_photos`). Admin a uživatelé
     s neomezeným přístupem nemají limit počtu ani velikosti souborů.
-
-    Funkce je záměrně obyčejná (ne async): čtení PDF a čekání na AI zabere čas a FastAPI takovou
-    funkci spustí v samostatném vlákně, takže server mezitím obsluhuje ostatní požadavky.
     """
-    # Limity hned na začátku: odmítnutý požadavek tak ani nečte a nerozebírá soubory.
-    check_subject_limit(db, user)
-    check_ai_limit(db, user)
     settings = get_settings()
     unlimited = user.unlimited
     if not files or (not unlimited and len(files) > MAX_FILES):
         raise HTTPException(422, f"Nahraj 1 až {MAX_FILES} souborů.")
-    title, level = title.strip()[:120], level.strip()[:300]
 
     max_bytes = settings.max_upload_mb * 1024 * 1024
     materials: list[tuple[str, str | None]] = []  # u fotek je text zatím None, doplní ho AI
@@ -230,7 +215,28 @@ def create_subject_from_files(
 
     if sum(len(t) for _, t in materials) < MIN_CHARS:
         raise HTTPException(422, "V podkladech je moc málo textu. Nahraj obsáhlejší zápisky.")
-    materials, _ = fit_materials(materials, settings.max_text_chars)
+    return materials
+
+
+@router.post("/api/subjects/upload", response_model=SubjectOut, status_code=201)
+def create_subject_from_files(
+    files: list[UploadFile] = File(...),
+    title: str = Form(""),
+    level: str = Form(""),
+    skip_entry: bool = Form(False),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Uživatel nahraje své podklady nebo fotky → AI z nich (a jen z nich) připraví podtémata a vstupní test.
+
+    Funkce je záměrně obyčejná (ne async): čtení PDF a čekání na AI zabere čas a FastAPI takovou
+    funkci spustí v samostatném vlákně, takže server mezitím obsluhuje ostatní požadavky.
+    """
+    # Limity hned na začátku: odmítnutý požadavek tak ani nečte a nerozebírá soubory.
+    check_subject_limit(db, user)
+    check_ai_limit(db, user)
+    title, level = title.strip()[:120], level.strip()[:300]
+    materials, _ = fit_materials(_read_files(files, user), get_settings().max_text_chars)
     if len(title) < 2:
         if photo_type(materials[0][0]):
             title = "Moje podklady z fotek"
@@ -241,6 +247,44 @@ def create_subject_from_files(
         ai.generate_plan, title, level, material=format_materials(materials), entry_quiz=not skip_entry
     )
     return subject_out(_save_subject(db, user, title, level, plan, materials))
+
+
+@router.post("/api/subjects/{subject_id}/materials", response_model=SubjectOut)
+def add_materials(
+    subject_id: int,
+    files: list[UploadFile] = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Přidá k existujícímu tématu další podklady → AI doplní podtémata, která v plánu ještě chybí.
+
+    Stávající podtémata, výklady, kartičky i úspěšnost zůstanou. Nová podtémata se přidají na konec
+    plánu (zatím netestovaná). Další výklady a testy už pracují se všemi podklady tématu.
+    """
+    subject = get_subject(db, subject_id, user)  # cizí téma → 404 a nic se nezapočítá
+    check_ai_limit(db, user)
+    used = sum(len(m.text) for m in subject.materials)
+    room = get_settings().max_text_chars - used
+    if room < MIN_CHARS:
+        raise HTTPException(422, "Téma už má maximum podkladů. Na další učivo si založ nové téma.")
+    materials, _ = fit_materials(_read_files(files, user), room)
+
+    plan = _ai_call(
+        ai.extend_plan,
+        subject.title,
+        subject.level,
+        [s.name for s in subject.subtopics],
+        format_materials(materials),
+    )
+    subject.materials += [Material(filename=name, text=text) for name, text in materials]
+    position = max((s.position for s in subject.subtopics), default=-1) + 1
+    subject.subtopics += [
+        Subtopic(position=position + i, name=s.name, description=s.description)
+        for i, s in enumerate(plan.subtopics)
+    ]
+    db.commit()
+    db.refresh(subject)
+    return subject_out(subject)
 
 
 @router.get("/api/subjects/{subject_id}", response_model=SubjectOut)

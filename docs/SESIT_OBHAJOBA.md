@@ -346,3 +346,66 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Co když někdo zadá cizí e-mail?** Odkaz přijde majiteli schránky, ne jemu. Útočník se dozví jen obecnou hlášku, ze které nepozná ani to, jestli účet existuje.
 
 **Tahák:** Zapomenuté heslo: uživatel zadá e-mail, backend uloží otisk náhodného tokenu platného hodinu a pošle odkaz přes Gmail. Odpověď je vždy stejná, aby nešlo zjistit, kdo má účet. Odkaz jde použít jen jednou. Admin může uživatele smazat a databáze kaskádou smaže všechna jeho data.
+
+## 9. Kartičky jen z vybraných témat a přidání podkladů k tématu
+
+### Krok 15: Výběr témat u opakování kartiček
+
+**Problém:** na stránce Opakování byly kartičky ze všech témat najednou. Kdo se zítra píše z biologie, nechce mezi tím opakovat dějepis.
+
+**Co:** po otevření Opakování se ukáže seznam témat s počtem kartiček na dnešek. Student zaškrtne, co chce, a opakuje jen to. Volba se pamatuje na příště. V detailu tématu je tlačítko **Opakovat kartičky**, které rovnou spustí jen toto téma.
+
+**Jak:**
+
+1. Backend: `GET /api/review` umí parametr `subject_id` (i víckrát: `?subject_id=1&subject_id=3`). Do dotazu se přidá podmínka `Subject.id IN (…)`.
+2. Podmínka `Subject.user_id == user.id` v dotazu zůstává vždy. Kdo pošle ID cizího tématu, nedostane nic – žádná kartička cizího uživatele se nemůže objevit.
+3. Odpověď navíc obsahuje `subjects` = všechna témata uživatele s počtem kartiček na dnes. Spočítá je **jeden** dotaz s `GROUP BY` (ne zvlášť dotaz pro každé téma).
+4. Frontend (`review.astro`) z toho vykreslí zaškrtávátka. Výběr uloží do `localStorage` prohlížeče.
+5. Když má kartičky jen jedno téma, výběr nedává smysl a opakování začne rovnou.
+
+**Proč takhle:**
+
+- **Bez parametru se chová jako dřív** – přehled na hlavní stránce (`index.astro`) dál počítá kartičky ze všech témat a nic se nerozbilo.
+- **Filtr na serveru, ne v prohlížeči** – kartičky se posílají po 30. Kdyby se filtrovalo až v prohlížeči, mohlo by v dávce být 30 kartiček z jiného tématu a z vybraného žádná.
+- **Volba v `localStorage`, ne v databázi** – je to jen pohodlí jednoho prohlížeče, nepotřebuje nový sloupec (na Neonu nejde přidávat sloupce bez migrací).
+
+### Krok 16: Přidání podkladů k existujícímu tématu
+
+**Problém:** podklady šly nahrát jen při zakládání tématu. Když student dostal ve škole další zápisky ke stejné látce, musel zakládat nové téma.
+
+**Co:** v detailu tématu je tlačítko **Přidat podklady** (soubory, vyfocení, galerie – stejně jako u nového tématu). AI se podívá, co už v plánu je, a nové učivo přidá jako nová podtémata na konec. Dosavadní výklady, kartičky ani úspěšnost se nezmění.
+
+**Jak:**
+
+1. Nový endpoint `POST /api/subjects/{id}/materials`. Nejdřív `get_subject` – cizí téma vrátí 404 a do limitu AI se nic nezapočítá. Pak `check_ai_limit`.
+2. Čtení souborů (PDF, Word, PowerPoint, fotky přes AI) jsem vytáhl do společné funkce `_read_files`, kterou používá zakládání tématu i přidávání. Kód není dvakrát.
+3. Kontrola místa: všechny podklady tématu dohromady mají limit `MAX_TEXT_CHARS`. Nové se zkrátí do zbývajícího místa (`fit_materials`). Když místo není, vrátí se 422 „Téma už má maximum podkladů“.
+4. Nová funkce `ai.extend_plan` pošle AI **názvy stávajících podtémat** a **jen nové podklady**. AI vrátí 0 až 5 podtémat, která v plánu chybí.
+5. Kontrola odpovědi AI (`check`): zahodí prázdné názvy a podtémata, která už existují (bez ohledu na velká/malá písmena), a hlídá strop 15 podtémat na téma.
+6. Uloží se nové řádky do tabulky `materials` a nová podtémata s pořadím za posledním.
+7. Funguje to i u tématu, které vzniklo jen z názvu. Jakmile má podklady, `Subject.material_text` už není prázdný a další výklady a testy se dělají jen podle podkladů.
+
+**Proč takhle:**
+
+- **Jen nová podtémata, žádný nový plán** – kdyby AI vytvořila celý plán znovu, ztratila by se úspěšnost, výklady a kartičky u starých podtémat.
+- **AI dostane jen nové podklady** – je to levnější a rychlejší, staré učivo už plán pokrývá. Pro výklady a testy se ale používají všechny podklady dohromady.
+- **Prázdný výsledek je v pořádku** – když nové zápisky jen doplňují stávající podtéma, podklady se uloží a další výklad toho podtématu je využije.
+- **Žádná nová tabulka ani sloupec** – podklady jdou do existující tabulky `materials`, takže na Neonu se nic nerozbije.
+- **Na frontendu** jsem výběr souborů a zmenšování fotek přesunul do `lib/files.js`, aby ho používala stránka nového tématu i detail tématu.
+
+### Testy (`tests/test_review.py` 4 testy, `test_materials.py` +6, `test_ai.py` +2, celkem 96 testů prošlo)
+
+- Bez výběru se opakuje vše a počty u témat sedí. Filtr jednoho i více témat vrátí jen jejich kartičky. Cizí téma ve filtru nevrátí nic.
+- Přidání podkladů: nová podtémata na konci, AI dostala jen nové podklady a seznam starých podtémat, starý výklad a kartičky zůstaly, další výklad pracuje se všemi podklady.
+- Přidání k tématu z názvu, AI nic nepřidala (podklady se stejně uloží), cizí téma 404 bez započtení do limitu, plné téma 422, moc málo textu 422.
+- `extend_plan`: zahodí duplicity a prázdné názvy, hlídá strop 15. U plného plánu se AI vůbec nevolá.
+
+### Otázky
+
+**Proč se nová podtémata nezařadí doprostřed plánu?** Pořadí starých podtémat se nemění, aby student neztratil přehled. Plán se stejně řadí podle toho, co mu jde nejméně, takže nová (netestovaná) podtémata nezapadnou.
+
+**Nemohla by AI přidat podtéma, které už existuje?** Může to zkusit, ale kontrola v `check` ho podle názvu zahodí. Zadání navíc AI výslovně říká, ať stávající podtémata neopakuje.
+
+**Proč není výběr témat uložený v databázi?** Je to jen pohodlí v jednom prohlížeči. Kdyby se ztratil, zaškrtnou se všechna témata a nic se nerozbije.
+
+**Tahák:** U opakování si student zaškrtne témata a backend díky filtru `subject_id` vrátí jen jejich kartičky – cizí ID nic nevrátí, protože dotaz vždy hlídá vlastníka. K tématu jde přidat další podklady: AI dostane názvy stávajících podtémat a jen nové podklady a vrátí jen ta podtémata, která chybí. Ta se přidají na konec a nic starého se nezmění.

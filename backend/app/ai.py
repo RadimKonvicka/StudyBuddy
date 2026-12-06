@@ -389,6 +389,46 @@ Přizpůsob obtížnost poznámce studenta (např. ročníku)."""
     return _generate(prompt, AIPlan, check)
 
 
+MAX_NEW_SUBTOPICS = 5  # kolik podtémat smí AI najednou přidat
+MAX_SUBTOPICS = 15  # strop podtémat v jednom tématu
+
+
+def extend_plan(title: str, level: str, existing: list[str], material: str) -> AIPlan:
+    """Student přidal k tématu další podklady → AI navrhne jen podtémata, která v plánu ještě chybí.
+
+    `existing` = názvy stávajících podtémat, `material` = text JEN nových podkladů. Prázdný seznam
+    je v pořádku: nové podklady pak jen doplňují učivo, které už nějaké podtéma pokrývá.
+    """
+    room = max(0, min(MAX_NEW_SUBTOPICS, MAX_SUBTOPICS - len(existing)))
+    listed = "\n".join(f"- {name}" for name in existing) or "- (zatím žádná)"
+    prompt = f"""Student si k tématu přidal další podklady. Téma: <tema>{title}</tema>
+<poznamka>{level or "bez poznámky"}</poznamka>
+
+Stávající podtémata studijního plánu:
+{listed}
+
+{_material_block(material)}Úkol: Projdi NOVÉ podklady a navrhni 0 až {room} nových podtémat pro učivo, které stávající
+podtémata nepokrývají. Stávající podtémata neopakuj ani nepřejmenovávej. Když nové podklady jen
+doplňují učivo, které už nějaké podtéma pokrývá, vrať prázdné pole "subtopics". "description" =
+jedna věta, co přesně z nových podkladů podtéma zahrnuje. Pole "questions" nech prázdné."""
+
+    taken = {name.strip().lower() for name in existing}
+
+    def check(plan: AIPlan) -> AIPlan:
+        new = []
+        for s in plan.subtopics:
+            name = s.name.strip()[:150]
+            if name and name.lower() not in taken:
+                taken.add(name.lower())
+                new.append(AISubtopic(name=name, description=s.description.strip()))
+        plan.subtopics, plan.questions = new[:room], []
+        return plan
+
+    if room == 0:  # plán je plný – AI se ani nevolá, podklady se jen uloží
+        return AIPlan(subtopics=[])
+    return _generate(prompt, AIPlan, check)
+
+
 def generate_lesson(
     title: str,
     level_note: str,

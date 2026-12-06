@@ -47,7 +47,12 @@ def fake_ai(monkeypatch):
         calls["quiz"] = {"level": level, "previous": previous, "material": material}
         return ai._clean_questions([_q(0, n) for n in range(5)], 1)
 
+    def extend(title, level, existing, material):
+        calls["extend"] = {"existing": existing, "material": material}
+        return ai.AIPlan(subtopics=[ai.AISubtopic(name="Nové podtéma", description="z nových podkladů")])
+
     monkeypatch.setattr(ai, "generate_plan", plan)
+    monkeypatch.setattr(ai, "extend_plan", extend)
     monkeypatch.setattr(ai, "generate_lesson", lesson)
     monkeypatch.setattr(ai, "generate_quiz", quiz)
     return calls
