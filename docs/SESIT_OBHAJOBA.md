@@ -409,3 +409,45 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Proč není výběr témat uložený v databázi?** Je to jen pohodlí v jednom prohlížeči. Kdyby se ztratil, zaškrtnou se všechna témata a nic se nerozbije.
 
 **Tahák:** U opakování si student zaškrtne témata a backend díky filtru `subject_id` vrátí jen jejich kartičky – cizí ID nic nevrátí, protože dotaz vždy hlídá vlastníka. K tématu jde přidat další podklady: AI dostane názvy stávajících podtémat a jen nové podklady a vrátí jen ta podtémata, která chybí. Ta se přidají na konec a nic starého se nezmění.
+
+## 10. Výklad ověřený na webu (zdroje z Googlu)
+
+### Krok 17: Vyhledávání Google u výkladu
+
+**Problém:** cíl č. 3 v README zněl „doplňovat chybějící informace vyhledáváním na webu“ a jako jediný nebyl hotový. U tématu bez podkladů AI psala výklad jen z toho, co si „pamatuje“. Mohla se splést a student neměl jak si to ověřit.
+
+**Co:** když téma nemá nahrané podklady, AI si při psaní výkladu fakta ověří vyhledáváním Google. Pod výklad se připojí sekce **Zdroje z webu** s odkazy na stránky, které AI opravdu použila. Odkazy se otevírají v nové záložce. U výkladu je poznámka „Fakta ve výkladu AI ověřila na webu“.
+
+**Jak:**
+
+1. `ai._config(..., search=True)` přidá do požadavku na Gemini nástroj `google_search`. Gemini samo rozhodne, co vyhledá, a vrátí výklad ve stejném JSON formátu jako dřív.
+2. Vedle odpovědi Gemini posílá `grounding_metadata` – seznam stránek, ze kterých čerpalo. Funkce `_web_sources` z nich vezme název a adresu, vyhodí duplicity a nechá nejvýš 8.
+3. `generate_lesson` zdroje připojí na konec výkladu jako Markdown (`### Zdroje z webu`, odrážky s odkazy).
+4. Když model vyhledávání odmítne (chyba 400), `_try_model` hned zkusí ten samý model bez vyhledávání. Výklad tak vznikne vždycky, jen bez zdrojů.
+5. V `.env` jde vyhledávání vypnout: `AI_WEB_SEARCH=false`.
+6. Frontend: v `dom.js` hook DOMPurify přidá odkazům `target="_blank"` a `rel="noopener noreferrer"`.
+
+**Proč takhle:**
+
+- **Jen u témat bez podkladů** – u podkladů platí pravidlo „jen z podkladů“, student se zkouší přesně podle svých zápisků. Web by tam přidal informace, které učitel neprobíral.
+- **Jen u výkladu, ne u testů** – výklad je místo, kde se učivo vysvětluje, a tam mají smysl zdroje. Testy vychází z podtémat a každé vyhledávání stojí čas a kvótu.
+- **Zdroje jako součást Markdownu, ne nová tabulka** – nic se nemění v databázi (na Neonu nic nerozbiju) a při novém vygenerování výkladu se zdroje automaticky přepíšou s ním.
+- **Zdroje bere program, ne AI** – kdybych AI nechal odkazy napsat do textu, mohla by si nějaký vymyslet. Adresy z `grounding_metadata` jsou stránky, které Google opravdu vrátil.
+- **Záloha bez vyhledávání** – student nesmí kvůli vyhledávání přijít o výklad.
+
+### Testy (`tests/test_ai.py` +6, celkem 102 testů prošlo)
+
+- Téma bez podkladů: požadavek obsahuje vyhledávání, výklad končí sekcí zdrojů, duplicitní adresa je jen jednou, hranaté závorky v názvu nerozbijí odkaz.
+- Téma s podklady, vypnuté `AI_WEB_SEARCH` a starý model `gemini-2*`: žádné vyhledávání.
+- Chyba 400 s vyhledáváním: druhý pokus stejným modelem bez vyhledávání a bez čekání.
+- Odpověď bez zdrojů: žádná prázdná sekce.
+
+### Otázky
+
+**Jak víte, že zdroje nejsou vymyšlené?** AI je nepíše. Gemini vrací seznam stránek, které při vyhledávání skutečně použilo, a ten zpracuje můj kód.
+
+**Proč u podkladů nevyhledáváte?** Student se učí na zkoušku podle svých zápisků. Informace z webu by se mohly lišit od toho, co učitel vykládal.
+
+**Co když dojde kvóta vyhledávání?** Gemini vrátí chybu, aplikace zkusí výklad bez vyhledávání. Natrvalo jde vyhledávání vypnout v `.env`.
+
+**Tahák:** U témat bez podkladů Gemini při psaní výkladu vyhledává na Googlu. Seznam použitých stránek z `grounding_metadata` připojím pod výklad jako odkazy. U podkladů se nevyhledává, aby výklad seděl na zápisky. Když vyhledávání selže, výklad vznikne bez něj.

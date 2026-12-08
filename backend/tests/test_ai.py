@@ -233,3 +233,75 @@ def test_extend_plan_plny_plan_nevola_ai(fake_gemini):
     client = fake_gemini()
     assert ai.extend_plan("Biologie", "", [f"P{i}" for i in range(15)], "text").subtopics == []
     assert client.calls == []
+
+
+# --- Výklad ověřený na webu (vyhledávání Google) --------------------------------------------
+
+VALID_LESSON = (
+    '{"content": "## Výklad\\n' + "Text výkladu. " * 30 + '",'
+    ' "flashcards": [{"front": "Pojem", "back": "Vysvětlení"}]}'
+)
+
+
+def grounded_response(*pages) -> types.GenerateContentResponse:
+    """Odpověď s výkladem a informací o tom, které stránky Gemini při vyhledávání použilo."""
+    response = ok_response(VALID_LESSON)
+    response.candidates[0].grounding_metadata = types.GroundingMetadata(
+        grounding_chunks=[types.GroundingChunk(web=types.GroundingChunkWeb(title=t, uri=u)) for t, u in pages]
+    )
+    return response
+
+
+def lesson(material=""):
+    return ai.generate_lesson("Biologie", "", "Fotosyntéza", "světelná fáze", None, [], material=material)
+
+
+def searched(config) -> bool:
+    return any(t.google_search for t in config.tools or [])
+
+
+def test_vyklad_bez_podkladu_vyhledava_a_pripoji_zdroje(fake_gemini):
+    client = fake_gemini(
+        grounded_response(("wikipedia.org", "https://a"), ("[Učebnice] biologie", "https://b"), ("dup", "https://a"))
+    )
+    result = lesson()
+    assert searched(client.calls[0][1])
+    assert result.content.endswith(
+        "### Zdroje z webu\n\n- [wikipedia.org](<https://a>)\n- [(Učebnice) biologie](<https://b>)"
+    )
+    assert "ověř vyhledáváním" in client.contents[0]
+
+
+def test_vyklad_z_podkladu_nevyhledava(fake_gemini):
+    client = fake_gemini(grounded_response(("web", "https://a")))
+    result = lesson(material="Fotosyntéza probíhá v chloroplastech.")
+    assert not searched(client.calls[0][1])
+    assert "Zdroje z webu" not in result.content
+
+
+def test_vyhledavani_jde_vypnout(fake_gemini, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_web_search", False)
+    client = fake_gemini(ok_response(VALID_LESSON))
+    assert "Zdroje z webu" not in lesson().content
+    assert not searched(client.calls[0][1])
+
+
+def test_stare_modely_nevyhledavaji(fake_gemini, monkeypatch):
+    monkeypatch.setattr(get_settings(), "gemini_model", "gemini-2.5-flash")
+    client = fake_gemini(ok_response(VALID_LESSON))
+    lesson()
+    assert not searched(client.calls[0][1])
+
+
+def test_odmitnute_vyhledavani_zkusi_bez_nej(fake_gemini):
+    client = fake_gemini(api_error(400, "Search grounding is not supported"), ok_response(VALID_LESSON))
+    result = lesson()
+    assert [m for m, _ in client.calls] == [PRIMARY, PRIMARY]  # stejný model, žádný záložní
+    assert searched(client.calls[0][1]) and not searched(client.calls[1][1])
+    assert client.waits == []  # bez čekání
+    assert "Zdroje z webu" not in result.content
+
+
+def test_odpoved_bez_zdroju_nema_sekci(fake_gemini):
+    fake_gemini(ok_response(VALID_LESSON))
+    assert "Zdroje z webu" not in lesson().content

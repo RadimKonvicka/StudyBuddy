@@ -17,6 +17,7 @@ import Layout from "../layouts/Layout.astro";
   const subtopicId = idFromUrl();
   let data = null;
 
+  const WEB_SOURCES = "### Zdroje z webu"; // nadpis, který backend připojí pod výklad (ai.WEB_SOURCES_HEADING)
   const LEVEL_NOTE = {
     weak: "Výklad je napsaný od úplných základů, protože ti toto podtéma zatím nejde.",
     mid: "Výklad se soustředí hlavně na místa, kde jsi v testu chyboval.",
@@ -35,6 +36,7 @@ import Layout from "../layouts/Layout.astro";
       <div class="mt-3">${masteryBar(s.mastery, s.level)}</div>
       ${s.level ? `<p class="text-sm text-muted mt-2">${LEVEL_NOTE[s.level]}</p>` : ""}
       ${data.from_materials ? `<p class="text-sm text-muted mt-1">Výklad i kartičky vychází jen z tvých nahraných podkladů.</p>` : ""}
+      ${!data.from_materials && data.content?.includes(WEB_SOURCES) ? `<p class="text-sm text-muted mt-1">Fakta ve výkladu AI ověřila na webu, zdroje najdeš dole.</p>` : ""}
 
       <article class="card p-5 mt-4 md">${md(data.content)}</article>
 

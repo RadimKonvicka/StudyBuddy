@@ -27,6 +27,7 @@ Hlavním záměrem projektu je **vytvořit funkční webovou aplikaci**, která 
 | Možnost „Začínám od nuly“ – bez vstupního testu, rovnou výklad od základů a testy až potom | ✅ Hotovo |
 | Vyhodnocení testu a zvládnutí podtémat (slabé / částečně / zvládnuté) | ✅ Hotovo |
 | Výklad a kartičky na míru podle úrovně a chyb v testech (Gemini) | ✅ Hotovo |
+| Výklad u témat bez podkladů ověřený vyhledáváním Google, pod výkladem odkazy na zdroje | ✅ Hotovo |
 | Procvičovací testy k podtématům | ✅ Hotovo |
 | Opakování kartiček (Leitnerův systém, *Spaced Repetition*) | ✅ Hotovo |
 | Gamifikace (XP, série dní) | ✅ Hotovo |

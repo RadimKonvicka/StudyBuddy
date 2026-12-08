@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     ai_request_timeout: int = 50  # max. sekund na jeden pokus
     ai_total_timeout: int = 110  # max. sekund na všechny pokusy dohromady (frontend čeká 120 s)
     ai_retries: int = 3  # kolikrát zkusit jeden model při přetížení (429, 5xx)
+    # Výklad k tématu bez podkladů si AI ověří vyhledáváním Google a připojí odkazy na zdroje.
+    # Vyhledávání má v Gemini vlastní denní kvótu – když dojde, jde vypnout (AI_WEB_SEARCH=false).
+    ai_web_search: bool = True
 
     cors_origins: str = "http://localhost:4321,http://127.0.0.1:4321"
 

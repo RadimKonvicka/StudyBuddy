@@ -6,6 +6,15 @@ import { marked } from "marked";
 export const esc = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+// Odkazy z výkladu (např. zdroje z webu) otevřeme v nové záložce, aby student neodešel z aplikace.
+// rel="noopener noreferrer" = cizí stránka nemůže ovládat naši záložku.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A" && /^https?:/i.test(node.getAttribute("href") || "")) {
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+
 /** Markdown z AI → HTML, vždy vyčištěné DOMPurify (odstraní <script>, onclick=… apod.). */
 export const md = (text) =>
   DOMPurify.sanitize(marked.parse(String(text ?? ""), { gfm: true, breaks: false }), {

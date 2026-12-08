@@ -8,7 +8,9 @@ Spolehlivost volání (`_generate`):
 - hlavní model GEMINI_MODEL, a když selže, záložní GEMINI_FALLBACK_MODEL,
 - při přetížení (429, 500, 502, 503, 504) a výpadku sítě se pokus opakuje s rostoucím čekáním,
 - nevalidní nebo nepoužitelná odpověď se zkusí ještě jednou, pak se přejde na záložní model,
-- celé volání má časový limit, aby frontend nečekal donekonečna.
+- celé volání má časový limit, aby frontend nečekal donekonečna,
+- výklad k tématu bez podkladů si AI ověří vyhledáváním Google (`search=True`) a pod výklad se
+  připojí odkazy na použité zdroje. Když model vyhledávání odmítne, výklad se vytvoří bez něj.
 
 Routery volají jen funkce `read_photos`, `generate_plan`, `generate_lesson` a `generate_quiz`.
 V testech se tyto funkce nahrazují falešnými, aby testy nevolaly skutečné AI.
@@ -21,7 +23,7 @@ from typing import Callable
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, PrivateAttr, ValidationError
 
 from .config import get_settings
 
@@ -78,6 +80,9 @@ class AIFlashcard(BaseModel):
 class AILesson(BaseModel):
     content: str  # výklad v Markdownu
     flashcards: list[AIFlashcard]
+    # Zdroje z webu (název, adresa) – nejsou v JSON schématu, AI je nepíše, doplní je _try_model
+    # z informací o vyhledávání, které Gemini posílá vedle odpovědi.
+    _sources: list[tuple[str, str]] = PrivateAttr(default_factory=list)
 
 
 SYSTEM = (
@@ -127,13 +132,22 @@ def _models() -> list[str]:
     return models
 
 
-def _config(model: str, schema: type[BaseModel], timeout_s: float) -> types.GenerateContentConfig:
+def _search_allowed(model: str) -> bool:
+    """Vyhledávání Google spolu s odpovědí ve formátu JSON umí až modely 3.x."""
+    return not model.startswith("gemini-2")
+
+
+def _config(
+    model: str, schema: type[BaseModel], timeout_s: float, search: bool = False
+) -> types.GenerateContentConfig:
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM,
         response_mime_type="application/json",
         response_schema=schema,
         http_options=types.HttpOptions(timeout=int(timeout_s * 1000)),  # v milisekundách
     )
+    if search and _search_allowed(model):
+        config.tools = [types.Tool(google_search=types.GoogleSearch())]
     # Přemýšlení (thinking) zpomaluje odpověď. Starší modely 2.x ho vypínaly přes thinking_budget=0,
     # nové modely 3.x tento parametr odmítnou (chyba 400) a místo něj chtějí thinking_level.
     if model.startswith("gemini-2"):
@@ -193,22 +207,43 @@ def _parse(response, schema: type[BaseModel]) -> BaseModel:
         raise AIError("AI vrátila neplatnou odpověď. Zkus to prosím znovu.")
 
 
-def _try_model(client, model: str, prompt, schema, check, deadline: float) -> BaseModel:
+def _web_sources(response, limit: int = 8) -> list[tuple[str, str]]:
+    """Stránky, které Gemini při vyhledávání použilo: seznam (název, adresa) bez opakování."""
+    candidates = response.candidates or []
+    metadata = candidates[0].grounding_metadata if candidates else None
+    sources, seen = [], set()
+    for chunk in (metadata.grounding_chunks or []) if metadata else []:
+        web = chunk.web
+        if not web or not web.uri or web.uri in seen:
+            continue
+        seen.add(web.uri)
+        sources.append(((web.title or web.uri).strip(), web.uri))
+    return sources[:limit]
+
+
+def _try_model(client, model: str, prompt, schema, check, deadline: float, search: bool = False) -> BaseModel:
     """Zkouší jeden model: opakuje při přetížení a jednou při nevalidní odpovědi."""
     settings = get_settings()
     attempt = 0
     bad_answer_retried = False
+    search = search and _search_allowed(model)
     while True:
         attempt += 1
         remaining = deadline - time.monotonic()
         if remaining < 5:
             raise AIError("AI odpovídá příliš dlouho. Zkus to prosím znovu.", 504)
-        config = _config(model, schema, min(settings.ai_request_timeout, remaining))
+        config = _config(model, schema, min(settings.ai_request_timeout, remaining), search)
 
         try:
             response = client.models.generate_content(model=model, contents=prompt, config=config)
         except genai_errors.APIError as err:
             log.warning("Gemini %s, pokus %d: chyba %s %s", model, attempt, err.code, err.message)
+            if search and err.code == 400 and "api key" not in str(err.message or "").lower():
+                # model vyhledávání neumí (nebo ho teď odmítl) – výklad uděláme bez něj, hned a bez čekání
+                log.warning("Gemini %s: vyhledávání na webu odmítnuto, zkouším bez něj", model)
+                search = False
+                attempt -= 1
+                continue
             if err.code in RETRY_CODES and attempt < settings.ai_retries:
                 _wait(attempt, deadline)
                 continue
@@ -225,6 +260,8 @@ def _try_model(client, model: str, prompt, schema, check, deadline: float) -> Ba
 
         try:
             result = _parse(response, schema)
+            if search and isinstance(result, AILesson):
+                result._sources = _web_sources(response)
             return check(result) if check else result
         except AIError as err:
             # AI odpověděla, ale nepoužitelně – jednou to zkusíme znovu, pak rozhodne záložní model
@@ -234,13 +271,14 @@ def _try_model(client, model: str, prompt, schema, check, deadline: float) -> Ba
             bad_answer_retried = True
 
 
-def _generate(prompt, schema: type[BaseModel], check: Callable | None = None) -> BaseModel:
+def _generate(prompt, schema: type[BaseModel], check: Callable | None = None, search: bool = False) -> BaseModel:
     """Zavolá AI a vrátí ověřenou odpověď. Postupně zkouší hlavní a záložní model.
 
     `prompt` = text výzvy, nebo seznam částí (fotky + text výzvy) u čtení fotek.
 
     `check` = funkce, která odpověď vyčistí a zkontroluje obsah (např. dost otázek). Když vyhodí
     AIError, bere se to stejně jako nevalidní odpověď.
+    `search=True` = AI smí vyhledávat na Googlu (jen výklad k tématu bez podkladů).
     """
     settings = get_settings()
     if not settings.gemini_api_key:
@@ -253,7 +291,7 @@ def _generate(prompt, schema: type[BaseModel], check: Callable | None = None) ->
     last_error = None
     for model in _models():
         try:
-            return _try_model(client, model, prompt, schema, check, deadline)
+            return _try_model(client, model, prompt, schema, check, deadline, search)
         except AIError as err:
             log.warning("Model %s selhal: %s", model, err.message)
             if not err.fallback:
@@ -457,6 +495,11 @@ otázka nebo pojem, "back" = odpověď podle podkladů (max. 2 věty)."""
 - přibližně 400–900 slov podle úrovně studenta
 Potom vytvoř 6 až 10 kartiček ("flashcards") pro opakování: "front" = krátká otázka nebo pojem,
 "back" = stručná odpověď (max. 2 věty)."""
+    search = not material and get_settings().ai_web_search
+    if search:
+        task += """
+Fakta, data, čísla a definice si ověř vyhledáváním na webu. Používej spolehlivé zdroje (učebnice,
+encyklopedie, odborné a vzdělávací weby) a dej přednost českým. Odkazy do textu nepiš, připojí se samy."""
     prompt = f"""Téma: <tema>{title}</tema>
 <poznamka>{level_note or "bez poznámky"}</poznamka>
 Podtéma: {subtopic} – {description}
@@ -477,9 +520,23 @@ Otázky, na které student v testech odpověděl špatně (zaměř se na ně):
         ]
         if len(lesson.content) < 200:
             raise AIError("AI nevytvořila použitelný výklad. Zkus to prosím znovu.")
+        if lesson._sources:
+            lesson.content += "\n\n" + sources_markdown(lesson._sources)
         return lesson
 
-    return _generate(prompt, AILesson, check)
+    return _generate(prompt, AILesson, check, search=search)
+
+
+WEB_SOURCES_HEADING = "### Zdroje z webu"
+
+
+def sources_markdown(sources: list[tuple[str, str]]) -> str:
+    """Seznam zdrojů jako Markdown. Hranaté závorky v názvu by rozbily odkaz, adresa je v <…>."""
+    lines = []
+    for title, uri in sources:
+        title = title.replace("[", "(").replace("]", ")")
+        lines.append(f"- [{title}](<{uri}>)")
+    return f"{WEB_SOURCES_HEADING}\n\n" + "\n".join(lines)
 
 
 def generate_quiz(
