@@ -542,3 +542,61 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Proč osa X u zvládnutí není čas, ale pořadí testů?** Víc testů v jeden den by se slilo do jednoho bodu. Datum každého bodu je v bublině a v tabulce.
 
 **Tahák:** Při každém testu a kartičce si zapíšu, co uživatel ten den udělal (jeden řádek na den), a po testu i zvládnutí tématu. Přehled ukazuje XP za 30 dní, téma vývoj zvládnutí. Grafy jsou vlastní SVG bez knihovny, ovladatelné klávesnicí a s tabulkou jako alternativou.
+
+## 13. Naskenovaná PDF a instalace na telefon
+
+### Krok 20: Naskenované PDF přečte AI
+
+**Problém:** učitelé často rozdávají naskenované stránky učebnice jako PDF. Takové PDF obsahuje jen obrázky stránek, žádný text, a aplikace hlásila „V souboru není žádný text“.
+
+**Co:** naskenované PDF se teď přečte stejně jako fotky – text z něj přepíše Gemini (i ručně psaný), každou stránku s označením `[Strana N]`.
+
+**Jak:**
+
+1. `documents._pdf` po vytažení textu spočítá znaky na stránku. Když je jich v průměru **méně než 20** (`SCANNED_CHARS_PER_PAGE`), vyhodí `ScannedPdf` (podtřída `DocumentError`).
+2. `subjects._read_files` tuhle výjimku chytí a PDF zařadí k fotkám s typem `application/pdf`. Gemini umí PDF číst přímo, takže ho `ai.read_photos` pošle stejně jako obrázek.
+3. Přepis dlouhého skenu trvá déle, proto `read_photos` povolí jednomu pokusu celý časový limit AI (`request_timeout`), ne jen 50 s. Frontend u PDF čeká déle (`uploadTimeout`).
+
+**Proč takhle:**
+
+- **Hranice 20 znaků na stránku** – na skenu bývá jen číslo stránky nebo hlavička. Skutečné PDF má stovky znaků na stránku, i snímek prezentace s nadpisem jich má víc. Původně jsem zkoušel 40, ale test ukázal, že by se krátké textové PDF bralo jako sken.
+- **Žádná nová knihovna na OCR** (Tesseract) – na Renderu zdarma by se špatně instalovala a češtinu i rukopis Gemini přečte lépe.
+- **Stejná cesta jako fotky** – kód pro dávky, pořadí souborů a vynechání prázdných už existoval.
+
+### Krok 21: Instalace na telefon (PWA)
+
+**Problém:** README radilo „přidej si stránku na plochu“, ale aplikace k tomu neměla potřebné soubory. Na ploše byl jen obyčejný záložkový odkaz bez ikony a otevíral se v prohlížeči s adresním řádkem.
+
+**Co:** StudyBuddy jde nainstalovat jako aplikace – vlastní ikona na ploše, otevírá se bez lišty prohlížeče. V Chromu/Edgi (počítač i Android) se v hlavičce objeví tlačítko **Nainstalovat**. Bez internetu se místo chyby prohlížeče ukáže stránka „Jsi offline“.
+
+**Jak:**
+
+1. `public/manifest.webmanifest` – název, barvy, `display: standalone` a ikony 192 a 512 px, plus „maskable“ ikona (Android ji ořízne do kruhu nebo čtverce, proto má písmena uprostřed s okrajem).
+2. `apple-touch-icon.png` (180 px) a `<meta>` značky pro iPhone, `theme-color` pro barvu lišty ve světlém i tmavém režimu.
+3. `public/sw.js` (service worker):
+   - stránky **nejdřív ze sítě** (aplikace je vždy aktuální), bez sítě naposledy otevřená verze, jinak `offline.html`,
+   - soubory z `/_astro/` (mají v názvu otisk obsahu, nemění se) jen jednou stáhnout a pak brát z cache,
+   - volání API **vůbec nezachytává** – data jsou vždy čerstvá ze serveru.
+4. `Layout.astro`: odkaz na manifest, registrace service workeru jen v produkci (při vývoji by cache překážela), tlačítko Nainstalovat přes událost `beforeinstallprompt`.
+5. Ikony jsem vyrenderoval z `favicon.svg` v prohlížeči, aby vypadaly stejně jako ikona v záložce.
+
+**Proč takhle:**
+
+- **Síť má přednost** – kdyby se stránky braly z cache, student by po nasazení nové verze viděl starou aplikaci.
+- **API se necachuje** – výsledky testů a kartičky musí být vždy aktuální. Offline aplikace stejně nemůže generovat obsah (AI je na serveru).
+- **iPhone** událost pro instalaci nemá, tam to dál jde přes Sdílet → Přidat na plochu – teď už ale s ikonou a bez lišty.
+
+### Testy (`test_materials.py` +2, `test_ai.py` +1, celkem 118 testů prošlo)
+
+- PDF bez textu i jen s číslem stránky je sken, PDF s krátkým textem sken není.
+- Nahrání skenu: AI dostala PDF s typem `application/pdf`, text skončí v podkladech, téma se jmenuje podle souboru.
+- Čtení skenu má časový limit celého volání AI, ne 50 s.
+- PWA: manifest je platný JSON, `sw.js` prošel kontrolou syntaxe. Instalaci je potřeba vyzkoušet na skutečném telefonu.
+
+### Otázky
+
+**Co aplikace umí bez internetu?** Otevře naposledy navštívené stránky, ale data (témata, testy) jsou na serveru, takže ukáže chybu spojení. Jinak ukáže stránku „Jsi offline“. Plný offline režim by potřeboval kopii databáze v telefonu – to je mimo rozsah projektu.
+
+**Proč nepoužíváte OCR knihovnu?** Gemini přečte i ručně psané poznámky a češtinu s diakritikou a nic se nemusí instalovat na server.
+
+**Tahák:** PDF, které má v průměru méně než 20 znaků na stránku, je sken – pošlu ho Gemini stejně jako fotky a přepis se použije jako podklady. Aplikace má manifest, ikony a service worker, takže jde nainstalovat na telefon; stránky bere nejdřív ze sítě, API nikdy necachuje a bez internetu ukáže offline stránku.

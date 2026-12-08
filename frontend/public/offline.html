@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Jsi offline | StudyBuddy</title>
+    <!-- styly přímo tady: bez internetu se nemusí načíst styly aplikace -->
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, "Segoe UI", sans-serif;
+             background: #f3f4f6; color: #1f2328; text-align: center; padding: 1.5rem; box-sizing: border-box; }
+      .card { background: #fff; border: 1px solid #e1e4e8; border-radius: .5rem; padding: 2rem; max-width: 24rem; }
+      p { color: #6b7280; }
+      button { background: #0f7b6c; color: #fff; border: 0; border-radius: .375rem; padding: .5rem 1rem; font-size: .9rem; cursor: pointer; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #15171b; color: #e6e8eb; } .card { background: #1e2126; border-color: #30353c; } p { color: #9aa1ab; }
+        button { background: #3cc3a5; color: #0d1f1b; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="/favicon.svg" alt="" width="48" height="48" />
+      <h1>Jsi offline</h1>
+      <p>StudyBuddy potřebuje internet – výklady, testy i kartičky jsou na serveru. Až budeš zase online, zkus to znovu.</p>
+      <button onclick="location.reload()">Zkusit znovu</button>
+    </div>
+  </body>
+</html>

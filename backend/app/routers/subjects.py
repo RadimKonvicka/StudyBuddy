@@ -19,6 +19,7 @@ from ..documents import (
     fit_materials,
     format_materials,
     photo_type,
+    ScannedPdf,
 )
 from ..access import get_subject, get_subtopic, subtopic_out
 from ..database import get_db
@@ -176,7 +177,7 @@ def _photo_batches(photos: list[tuple[str, bytes, str]]):
 def _read_files(files: list[UploadFile], user: User) -> list[tuple[str, str]]:
     """Přečte nahrané soubory → seznam (název, text). Společné pro nové téma i přidání podkladů.
 
-    Text z dokumentů přečte Python, text z fotek přepíše AI (`ai.read_photos`). Admin a uživatelé
+    Text z dokumentů přečte Python, text z fotek a naskenovaných PDF přepíše AI (`ai.read_photos`). Admin a uživatelé
     s neomezeným přístupem nemají limit počtu ani velikosti souborů.
     """
     settings = get_settings()
@@ -204,6 +205,10 @@ def _read_files(files: list[UploadFile], user: User) -> list[tuple[str, str]]:
             continue
         try:
             materials.append((name, extract_text(name, data)))
+        except ScannedPdf:
+            # naskenované PDF (jen obrázky stránek) – Gemini umí PDF číst přímo, přepíše ho jako fotky
+            photos.append((name, data, "application/pdf"))
+            materials.append((name, None))
         except DocumentError as err:
             raise HTTPException(422, err.message)
 

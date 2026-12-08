@@ -34,6 +34,8 @@ Hlavním záměrem projektu je **vytvořit funkční webovou aplikaci**, která 
 | Třídy: učitel založí třídu, žáci se připojí kódem, učitel vidí jejich témata, zvládnutí a odpovědi v testech (víc učitelů v jedné třídě) | ✅ Hotovo |
 | Úkoly pro třídu: učitel zadá své téma, žák dostane kopii (bez volání AI), učitel vidí, kdo úkol splnil | ✅ Hotovo |
 | Grafy pokroku: XP po dnech na přehledu, vývoj zvládnutí u tématu (vidí ho i učitel u žáka) | ✅ Hotovo |
+| Naskenovaná PDF (jen obrázky stránek) přepíše AI stejně jako fotky | ✅ Hotovo |
+| Instalace na telefon jako aplikace (PWA: ikona, bez lišty prohlížeče, offline stránka) | ✅ Hotovo |
 | Automatické testy backendu (pytest, AI v testech nahrazená) | ✅ Hotovo |
 | Nahrávání vlastních podkladů (PDF/DOCX/PPTX/TXT) – podtémata, výklad, kartičky i testy 1:1 podle nich | ✅ Hotovo |
 | Fotky podkladů (vyfocení sešitu na mobilu nebo fotky z galerie) – text z nich přepíše AI | ✅ Hotovo |
@@ -139,7 +141,7 @@ Aplikace běží zdarma na **Render.com** (backend i frontend) s databází na *
    - `GEMINI_API_KEY` = klíč Gemini.
 
    Potvrď **Deploy Blueprint**. První sestavení trvá pár minut.
-4. Otevři https://studybuddy-maturita.onrender.com, zaregistruj se a hotovo. Na mobilu si stránku přidej na plochu (Safari: *Sdílet → Přidat na plochu*, Chrome: *⋮ → Přidat na plochu*).
+4. Otevři https://studybuddy-maturita.onrender.com, zaregistruj se a hotovo. Na mobilu si aplikaci nainstaluj: Chrome/Android tlačítkem *Nainstalovat* v hlavičce (nebo *⋮ → Instalovat aplikaci*), iPhone přes *Sdílet → Přidat na plochu*.
 
 ### Co je dobré vědět
 

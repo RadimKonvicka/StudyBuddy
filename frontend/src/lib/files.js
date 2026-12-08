@@ -18,9 +18,10 @@ export const isPhoto = (f) => PHOTOS.includes(ext(f.name)) || f.type.startsWith(
 export const limitsText = (unlimited) =>
   unlimited ? "bez omezení počtu a velikosti" : `max. ${MAX_FILES} souborů po ${MAX_MB} MB`;
 
-/** Jak dlouho cekat na odpoved: kazda davka fotek je jedno volani AI navic. */
+/** Jak dlouho cekat na odpoved: kazda davka fotek je jedno volani AI navic. PDF muze byt
+ *  naskenovane (to pozna az backend) – pak ho AI cte jako fotky, proto se pocita taky. */
 export const uploadTimeout = (files, aiTimeout) =>
-  aiTimeout * (1 + Math.ceil(files.filter(isPhoto).length / PHOTOS_PER_CALL));
+  aiTimeout * (1 + Math.ceil(files.filter((f) => isPhoto(f) || ext(f.name) === ".pdf").length / PHOTOS_PER_CALL));
 
 /** Zmensi fotku na max. PHOTO_MAX_SIDE px a ulozi ji jako JPEG. Kdyz to prohlizec neumi
  *  (napr. HEIC v Chromu), vrati puvodni soubor – backend HEIC prijme taky. */

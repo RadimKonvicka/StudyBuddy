@@ -369,3 +369,30 @@ def test_malo_textu_422(client, auth_headers, fake_ai):
     subject = upload(client, auth_headers, [("bio.docx", make_docx(), DOCX)]).json()
     r = add(client, auth_headers, subject["id"], [("a.txt", b"kratke", "text/plain")])
     assert r.status_code == 422
+
+
+# --- Naskenované PDF (jen obrázky stránek) --------------------------------------------------
+
+def test_naskenovane_pdf_se_pozna():
+    from app.documents import ScannedPdf
+
+    for text in ("", "12"):  # sken bez textu, nebo jen s číslem stránky
+        with pytest.raises(ScannedPdf):
+            extract_text("sken.pdf", make_pdf(text))
+    # běžné PDF s krátkým textem (např. snímek s nadpisem) sken není
+    assert "Calvin cycle" in extract_text("slajd.pdf", make_pdf("Calvin cycle in stroma"))
+
+
+def test_naskenovane_pdf_precte_ai(client, auth_headers, fake_ai, monkeypatch):
+    sent = []
+
+    def read_photos(items):
+        sent.extend((name, mime) for name, _, mime in items)
+        return [f"[Strana 1]\n{NOTES}" for _ in items]
+
+    monkeypatch.setattr(ai, "read_photos", read_photos)
+    r = upload(client, auth_headers, [("sken.pdf", make_pdf(""), "application/pdf"), ("a.txt", NOTES.encode(), "text/plain")])
+    assert r.status_code == 201, r.text
+    assert sent == [("sken.pdf", "application/pdf")]
+    assert r.json()["title"] == "sken"  # sken se jmenuje podle souboru, ne „Moje podklady z fotek“
+    assert "=== Soubor: sken.pdf ===\n[Strana 1]" in fake_ai["plan_material"]

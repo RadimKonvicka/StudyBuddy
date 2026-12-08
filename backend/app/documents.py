@@ -1,7 +1,7 @@
 """Čtení textu z nahraných podkladů (zápisky, prezentace, učebnice).
 
 Podporované formáty: PDF, DOCX (Word), PPTX (PowerPoint), TXT a MD a fotky (JPG, PNG, WEBP, HEIC).
-Z dokumentů vytáhneme text tady v Pythonu, text z fotek přepíše AI (`ai.read_photos`). Z každého
+Z dokumentů vytáhneme text tady v Pythonu, text z fotek a naskenovaných PDF přepíše AI (`ai.read_photos`). Z každého
 souboru tak vznikne čistý text, který pak dostane AI jako jediný zdroj pro
 podtémata, výklad, kartičky a testy. Je to čistý Python bez databáze a bez AI, takže se dá
 snadno otestovat.
@@ -33,6 +33,14 @@ class DocumentError(Exception):
         self.message = message
 
 
+class ScannedPdf(DocumentError):
+    """PDF bez textové vrstvy (naskenované stránky = jen obrázky). Text z něj přepíše AI jako z fotek."""
+
+
+# Méně znaků na stránku = naskenované PDF (na skenu bývá jen číslo stránky nebo hlavička).
+SCANNED_CHARS_PER_PAGE = 20
+
+
 def _clean(text: str) -> str:
     """Sjednotí konce řádků, odstraní zbytečné mezery a víc než jeden prázdný řádek za sebou."""
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
@@ -53,6 +61,8 @@ def _pdf(data: bytes) -> str:
         pages = [page.extract_text() or "" for page in reader.pages]
     except (PdfReadError, ValueError, KeyError, TypeError) as err:
         raise DocumentError("PDF soubor je poškozený nebo chráněný heslem.") from err
+    if pages and sum(len(t.strip()) for t in pages) < SCANNED_CHARS_PER_PAGE * len(pages):
+        raise ScannedPdf("PDF je naskenované – obsahuje jen obrázky stránek.")
     return "\n\n".join(f"[Strana {i}]\n{t}" for i, t in enumerate(pages, 1) if t.strip())
 
 
@@ -127,6 +137,8 @@ def extract_text(filename: str, data: bytes) -> str:
             text = _pptx(data)
         else:
             text = _plain(data)
+    except ScannedPdf:
+        raise
     except DocumentError as err:
         raise DocumentError(f"„{filename}“: {err.message}") from err
     except Exception as err:  # poškozený soubor nebo jiný formát s přejmenovanou koncovkou
@@ -134,8 +146,7 @@ def extract_text(filename: str, data: bytes) -> str:
 
     text = _clean(text)
     if not text:
-        hint = " Nejspíš je naskenovaný (obsahuje jen obrázky)." if ext == ".pdf" else ""
-        raise DocumentError(f"V souboru „{filename}“ není žádný text.{hint}")
+        raise DocumentError(f"V souboru „{filename}“ není žádný text.")
     return text
 
 

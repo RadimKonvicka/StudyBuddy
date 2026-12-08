@@ -199,7 +199,7 @@ def test_fotky_se_poslou_ai_a_vrati_text(fake_gemini):
     contents = client.contents[0]
     assert [p.inline_data.mime_type for p in contents[:2]] == ["image/jpeg", "image/png"]
     assert contents[0].inline_data.data == b"jpeg-data"
-    assert "2 fotek" in contents[2]  # text výzvy je za fotkami
+    assert "2 souborů" in contents[2]  # text výzvy je za fotkami
 
 
 def test_fotky_bez_textu(fake_gemini):
@@ -305,3 +305,12 @@ def test_odmitnute_vyhledavani_zkusi_bez_nej(fake_gemini):
 def test_odpoved_bez_zdroju_nema_sekci(fake_gemini):
     fake_gemini(ok_response(VALID_LESSON))
     assert "Zdroje z webu" not in lesson().content
+
+
+def test_cteni_skenu_smi_trvat_dlouho(fake_gemini, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_request_timeout", 50)
+    monkeypatch.setattr(get_settings(), "ai_total_timeout", 110)
+    client = fake_gemini(ok_response('{"pages": ["text"]}'))
+    ai.read_photos([("sken.pdf", b"%PDF", "application/pdf")])
+    timeout = client.calls[0][1].http_options.timeout
+    assert 100_000 <= timeout <= 110_000  # celý limit AI, ne 50 s jako u ostatních volání

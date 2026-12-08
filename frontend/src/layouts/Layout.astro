@@ -7,6 +7,7 @@ interface Props {
 }
 const { title, auth = true } = Astro.props;
 const path = Astro.url.pathname;
+const production = import.meta.env.PROD; // service worker jen v produkci – při vývoji by cache překážela
 const links = [
   { href: "/", label: "Přehled" },
   { href: "/new", label: "Nové téma" },
@@ -20,6 +21,12 @@ const links = [
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- instalace na telefon (PWA): manifest, ikona pro iPhone, barva lišty -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="StudyBuddy" />
+    <meta name="theme-color" content="#0f7b6c" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1e2126" media="(prefers-color-scheme: dark)" />
     <title>{title} | StudyBuddy</title>
     <script is:inline>
       // nastavi motiv hned pri nacteni, aby stranka neproblikla
@@ -57,6 +64,7 @@ const links = [
         )}
 
         <div class="ml-auto flex items-center gap-3 text-sm">
+          <button id="install-app" hidden class="text-accent font-medium hover:underline cursor-pointer" title="Přidat StudyBuddy na plochu jako aplikaci">Nainstalovat</button>
           <button id="theme-toggle" class="text-muted hover:text-ink cursor-pointer" title="Přepnout režim (T)">
             <span class="dark:hidden">Tmavý režim</span><span class="hidden dark:inline">Světlý režim</span>
           </button>
@@ -106,6 +114,25 @@ const links = [
       showUser(getUser());
       window.addEventListener("sb:user", (e) => showUser(e.detail));
 
+      // Instalace aplikace: prohlizec (Chrome, Edge, Android) nabidne instalaci udalosti
+      // beforeinstallprompt – my ji odlozime a ukazeme vlastni tlacitko. iPhone tuto udalost nema,
+      // tam se aplikace pridava pres Sdilet → Pridat na plochu.
+      let installPrompt = null;
+      const installBtn = document.getElementById("install-app");
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        installPrompt = e;
+        if (installBtn) installBtn.hidden = false;
+      });
+      installBtn?.addEventListener("click", async () => {
+        if (!installPrompt) return;
+        installPrompt.prompt();
+        await installPrompt.userChoice;
+        installPrompt = null;
+        installBtn.hidden = true;
+      });
+      window.addEventListener("appinstalled", () => installBtn && (installBtn.hidden = true));
+
       // klavesa T prepina motiv (ne kdyz uzivatel pise do formulare)
       document.addEventListener("keydown", (e) => {
         const tag = e.target.tagName;
@@ -113,5 +140,12 @@ const links = [
         if (e.key === "t" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleTheme();
       });
     </script>
+    {production && (
+      <script is:inline>
+        if ("serviceWorker" in navigator) {
+          window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+        }
+      </script>
+    )}
   </body>
 </html>
