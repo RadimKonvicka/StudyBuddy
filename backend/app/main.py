@@ -43,6 +43,7 @@ _FIELD_NAMES = {
     "note": "Pokyny k úkolu",
     "due_date": "Termín",
     "subject_id": "Téma",
+    "question": "Otázka",
 }
 
 

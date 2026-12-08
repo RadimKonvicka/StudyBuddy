@@ -600,3 +600,46 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Proč nepoužíváte OCR knihovnu?** Gemini přečte i ručně psané poznámky a češtinu s diakritikou a nic se nemusí instalovat na server.
 
 **Tahák:** PDF, které má v průměru méně než 20 znaků na stránku, je sken – pošlu ho Gemini stejně jako fotky a přepis se použije jako podklady. Aplikace má manifest, ikony a service worker, takže jde nainstalovat na telefon; stránky bere nejdřív ze sítě, API nikdy necachuje a bez internetu ukáže offline stránku.
+
+## 14. Zeptej se AI u výkladu
+
+### Krok 22: Otázky k výkladu
+
+**Problém:** když student něčemu ve výkladu nerozuměl, mohl jen nechat celý výklad napsat znovu. Nešlo se zeptat na jednu konkrétní věc („proč?“, „dej mi jiný příklad“).
+
+**Co:** pod výkladem je karta **„Nerozumíš něčemu? Zeptej se“**. Student napíše otázku, AI odpoví krátce (nejvýš 200 slov) a podle jeho úrovně. Otázky a odpovědi zůstanou u výkladu jako konverzace a na předchozí otázky jde navázat. U témat z podkladů AI odpovídá jen z podkladů. Otázku mimo učivo zdvořile odmítne.
+
+**Jak:**
+
+1. Nová tabulka `lesson_questions` (podtéma, otázka, odpověď, čas). Detail podtématu (`LessonOut.asked`) je vrací spolu s výkladem.
+2. `POST /api/subtopics/{id}/ask` – nejdřív `get_subtopic` (cizí podtéma 404 a nic se nezapočítá), pak `check_ai_limit`, pak `ai.answer_question`. Otázka má 3–500 znaků (`AskIn`).
+3. `ai.answer_question` dostane: téma a podtéma, úroveň studenta (`LEVEL_TEXT`), text výkladu (max. 12 000 znaků), podklady s pravidlem „jen z podkladů, jinak řekni, že tam odpověď není“, **poslední 3 otázky a odpovědi** a novou otázku v bloku `<otazka>`.
+4. AI vrací JSON `{answer, on_topic}`. Otázka mimo učivo → `on_topic: false` a jednou větou nabídne, na co se zeptat.
+5. Frontend: otázka v bublině vpravo, odpověď (Markdown přes `dom.md`) vlevo, během čekání „Přemýšlím…“. Enter odešle, Shift+Enter nový řádek. Když volání selže, otázka se vrátí do pole a neztratí se.
+
+**Proč takhle:**
+
+- **Odpověď podle výkladu** – AI vysvětluje stejnými pojmy, jaké student právě čte, a u podkladů se drží podkladů. Nestane se, že by odpověď odporovala výkladu.
+- **Jen poslední 3 otázky** – stačí na navázání („a proč?“) a požadavek zůstane malý a rychlý.
+- **Odmítnutí otázek mimo učivo** – je to pomocník k učení, ne obecný chatbot. Každé volání stojí kvótu našeho klíče.
+- **Počítá se do limitu AI** – jinak by šla otázkami obejít ochrana proti zneužití (Krok 3–7).
+- **Otázka v bloku `<otazka>`** a systémová zpráva, že bloky jsou data – ochrana proti tomu, aby student otázkou „přeprogramoval“ AI (prompt injection).
+- **Nová tabulka** – na Neonu se nic nerozbije, otázky se smažou se smazáním tématu (`ON DELETE CASCADE`).
+
+### Testy (`tests/test_ask.py` 6 testů, `test_ai.py` +2, celkem 126 testů prošlo)
+
+- Otázka se ořízne, uloží a vrátí v detailu podtématu, AI dostala výklad i úroveň.
+- Navazování: AI dostane jen poslední 3 předchozí otázky.
+- Téma z podkladů: AI dostala podklady.
+- Prázdná a příliš dlouhá otázka 422, cizí podtéma 404 bez volání AI, bez přihlášení 401.
+- Otázky se počítají do minutového limitu AI (429).
+- Výzva pro AI obsahuje otázku v `<otazka>`, předchozí konverzaci, podklady a úroveň. Příliš krátká odpověď se zopakuje.
+- Stránku jsem zkontroloval i v prohlížeči (světlý a tmavý režim) s lokálním backendem a falešnou AI.
+
+### Otázky
+
+**Nemůže student AI přimět, aby mu napsala sloh nebo vyřešila úkol?** Zadání AI říká, ať otázky mimo učivo podtématu odmítne, a text otázky je označený jako data, ne pokyny. Stoprocentní ochrana proti prompt injection neexistuje, ale i kdyby to prošlo, odpověď má max. 200 slov a počítá se do limitu.
+
+**Proč se otázky ukládají?** Aby student viděl, na co se už ptal, a AI mohla navázat. Navíc z nich jde v budoucnu poznat, čemu studenti nerozumí.
+
+**Tahák:** Pod výkladem se student zeptá AI. Ta dostane výklad, podklady, úroveň studenta a poslední 3 otázky, odpoví krátce a jen k učivu – jinak zdvořile odmítne. Otázky se ukládají do nové tabulky a každá se počítá do limitu AI.

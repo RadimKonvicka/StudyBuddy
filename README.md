@@ -36,6 +36,7 @@ Hlavním záměrem projektu je **vytvořit funkční webovou aplikaci**, která 
 | Grafy pokroku: XP po dnech na přehledu, vývoj zvládnutí u tématu (vidí ho i učitel u žáka) | ✅ Hotovo |
 | Naskenovaná PDF (jen obrázky stránek) přepíše AI stejně jako fotky | ✅ Hotovo |
 | Instalace na telefon jako aplikace (PWA: ikona, bez lišty prohlížeče, offline stránka) | ✅ Hotovo |
+| „Zeptej se AI“ u výkladu: krátké odpovědi podle výkladu a podkladů, navazování na předchozí otázky | ✅ Hotovo |
 | Automatické testy backendu (pytest, AI v testech nahrazená) | ✅ Hotovo |
 | Nahrávání vlastních podkladů (PDF/DOCX/PPTX/TXT) – podtémata, výklad, kartičky i testy 1:1 podle nich | ✅ Hotovo |
 | Fotky podkladů (vyfocení sešitu na mobilu nebo fotky z galerie) – text z nich přepíše AI | ✅ Hotovo |

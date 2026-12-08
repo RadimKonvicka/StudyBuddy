@@ -25,10 +25,12 @@ from ..access import get_subject, get_subtopic, subtopic_out
 from ..database import get_db
 from ..deps import get_current_user
 from ..limits import check_ai_limit, check_subject_limit
-from ..models import Flashcard, Lesson, Material, Question, Quiz, Subject, Subtopic, User
+from ..models import Flashcard, Lesson, LessonQuestion, Material, Question, Quiz, Subject, Subtopic, User
 from ..schemas import (
     FlashcardOut,
     LessonOut,
+    AskedOut,
+    AskIn,
     MasteryPointOut,
     MaterialOut,
     QuizBrief,
@@ -316,7 +318,44 @@ def _lesson_out(subtopic: Subtopic) -> LessonOut:
         from_materials=bool(subtopic.subject.materials),
         content=subtopic.lesson.content if subtopic.lesson else None,
         flashcards=[FlashcardOut(id=c.id, front=c.front, back=c.back, box=c.box) for c in subtopic.flashcards],
+        asked=[_asked_out(q) for q in subtopic.asked],
     )
+
+
+def _asked_out(q: LessonQuestion) -> AskedOut:
+    return AskedOut(id=q.id, question=q.question, answer=q.answer, created_at=q.created_at)
+
+
+ASK_HISTORY = 3  # kolik předchozích otázek AI dostane, aby šlo navázat („a proč?“)
+
+
+@router.post("/api/subtopics/{subtopic_id}/ask", response_model=AskedOut, status_code=201)
+def ask_about_lesson(
+    subtopic_id: int, body: AskIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """„Zeptej se AI“: odpověď na otázku studenta k výkladu podtématu.
+
+    AI dostane výklad, podklady (pokud téma z nějakých vzniklo), úroveň studenta a poslední otázky.
+    Otázku mimo učivo zdvořile odmítne. Každá otázka je volání AI, proto se počítá do limitů.
+    """
+    subtopic = get_subtopic(db, subtopic_id, user)  # cizí podtéma → 404 a nic se nezapočítá
+    check_ai_limit(db, user)
+    subject = subtopic.subject
+    answer = _ai_call(
+        ai.answer_question,
+        subject.title,
+        subtopic.name,
+        subtopic.description,
+        _level(subtopic),
+        subtopic.lesson.content if subtopic.lesson else "",
+        [(q.question, q.answer) for q in subtopic.asked[-ASK_HISTORY:]],
+        body.question,
+        material=subject.material_text,
+    )
+    asked = LessonQuestion(question=body.question, answer=answer)
+    subtopic.asked.append(asked)
+    db.commit()
+    return _asked_out(asked)
 
 
 @router.get("/api/subtopics/{subtopic_id}", response_model=LessonOut)

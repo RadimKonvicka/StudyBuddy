@@ -226,6 +226,25 @@ class FlashcardOut(BaseModel):
     box: int
 
 
+class AskIn(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+
+    @field_validator("question")
+    @classmethod
+    def _strip_question(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 3:
+            raise ValueError("napiš aspoň pár slov.")
+        return v
+
+
+class AskedOut(BaseModel):
+    id: int
+    question: str
+    answer: str  # Markdown
+    created_at: datetime
+
+
 class LessonOut(BaseModel):
     subject_id: int
     subject_title: str
@@ -233,6 +252,7 @@ class LessonOut(BaseModel):
     from_materials: bool = False
     content: str | None  # None = výklad ještě nebyl vytvořen
     flashcards: list[FlashcardOut]
+    asked: list[AskedOut] = []  # otázky studenta k výkladu a odpovědi AI
 
 
 class ReviewCard(FlashcardOut):

@@ -314,3 +314,28 @@ def test_cteni_skenu_smi_trvat_dlouho(fake_gemini, monkeypatch):
     ai.read_photos([("sken.pdf", b"%PDF", "application/pdf")])
     timeout = client.calls[0][1].http_options.timeout
     assert 100_000 <= timeout <= 110_000  # celý limit AI, ne 50 s jako u ostatních volání
+
+
+# --- Zeptej se AI ---------------------------------------------------------------------------
+
+def test_odpoved_na_otazku(fake_gemini):
+    client = fake_gemini(ok_response('{"answer": "  Chlorofyl je zelené barvivo.  ", "on_topic": true}'))
+    answer = ai.answer_question(
+        "Biologie", "Fotosyntéza", "světelná fáze", "weak", "## Výklad\nText.",
+        [("Co je ATP?", "Molekula energie.")], "Co je chlorofyl?", material="Chlorofyl pohlcuje světlo.",
+    )
+    assert answer == "Chlorofyl je zelené barvivo."
+    prompt = client.contents[0]
+    assert "<otazka>Co je chlorofyl?</otazka>" in prompt
+    assert "Student: Co je ATP?\nTy: Molekula energie." in prompt  # navazování na předchozí otázku
+    assert "<podklady>" in prompt and "Odpovídej jen podle podkladů" in prompt
+    assert ai.LEVEL_TEXT["weak"] in prompt
+
+
+def test_prilis_kratka_odpoved_se_zopakuje(fake_gemini):
+    client = fake_gemini(
+        ok_response('{"answer": "Ano.", "on_topic": true}'),
+        ok_response('{"answer": "Ano, protože chlorofyl pohlcuje světlo.", "on_topic": true}'),
+    )
+    assert ai.answer_question("B", "F", "", None, "", [], "Pohlcuje chlorofyl světlo?").startswith("Ano, protože")
+    assert len(client.calls) == 2

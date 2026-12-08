@@ -7,6 +7,7 @@ Struktura učení:
               ├─< Material (nahrané podklady – text ze zápisků/prezentace, ze kterého AI vychází)
               ├─< Subtopic (podtéma; mastery = jak dobře ho uživatel zvládá, 0–100)
               │     ├── Lesson (výklad od AI, nejvýš jeden)
+              │     ├─< LessonQuestion (otázka studenta k výkladu a odpověď AI)
               │     └─< Flashcard (kartičky pro opakování, Leitnerův systém)
               ├─< Quiz (vstupní test „entry“ nebo procvičovací „practice“)
               │     └─< Question (otázka ABCD + odpověď uživatele)
@@ -138,6 +139,9 @@ class Subtopic(Base):
     flashcards: Mapped[list["Flashcard"]] = relationship(
         back_populates="subtopic", cascade="all, delete-orphan", order_by="Flashcard.id"
     )
+    asked: Mapped[list["LessonQuestion"]] = relationship(
+        cascade="all, delete-orphan", order_by="LessonQuestion.id"
+    )
 
 
 class Quiz(Base):
@@ -176,6 +180,18 @@ class Question(Base):
 
     quiz: Mapped[Quiz] = relationship(back_populates="questions")
     subtopic: Mapped[Subtopic] = relationship()
+
+
+class LessonQuestion(Base):
+    """Otázka studenta k výkladu podtématu („Zeptej se AI“) a odpověď AI."""
+
+    __tablename__ = "lesson_questions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subtopic_id: Mapped[int] = mapped_column(ForeignKey("subtopics.id", ondelete="CASCADE"), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class MasteryPoint(Base):
