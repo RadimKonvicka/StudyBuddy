@@ -14,7 +14,8 @@ from ..database import get_db
 from ..deps import get_current_user
 from ..mailer import MailError, send_email
 from ..models import PasswordReset, User, utcnow
-from ..schemas import ForgotIn, LoginIn, MessageOut, RegisterIn, ResetIn, TokenOut, UserOut
+from ..limits import ai_calls_today, asked_today, quiz_questions
+from ..schemas import ForgotIn, LoginIn, MessageOut, PlanOut, RegisterIn, ResetIn, TokenOut, UserOut
 from ..security import DUMMY_HASH, create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["Přihlášení"])
@@ -158,3 +159,20 @@ def reset_password(body: ResetIn, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
     return user
+
+
+@router.get("/plan", response_model=PlanOut)
+def my_plan(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Tarif (Základ / Premium) a dnešní využití – ukazuje se na přehledu."""
+    settings = get_settings()
+    premium = user.unlimited
+    return PlanOut(
+        premium=premium,
+        ai_used_today=ai_calls_today(db, user),
+        ai_limit_per_day=None if premium else settings.ai_limit_per_day,
+        asked_today=asked_today(db, user),
+        ask_limit_per_day=None if premium else settings.ask_limit_per_day,
+        quiz_questions=quiz_questions(user),
+        max_files=None if premium else settings.max_files,
+        max_upload_mb=None if premium else settings.max_upload_mb,
+    )

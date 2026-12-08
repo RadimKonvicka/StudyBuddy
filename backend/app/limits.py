@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .models import AiCall, Subject, User, utcnow
+from .models import AiCall, LessonQuestion, Subject, Subtopic, User, utcnow
 
 # Záznamy starší než tohle už k žádnému limitu nepotřebujeme (nejdelší okno je 1 den).
 KEEP_FOR = timedelta(days=2)
@@ -59,6 +59,39 @@ def check_ai_limit(db: Session, user: User) -> None:
 
     db.add(AiCall(user_id=user.id, created_at=now))
     db.commit()
+
+
+def ai_calls_today(db: Session, user: User) -> int:
+    return _calls_since(db, user, utcnow() - timedelta(days=1))
+
+
+def asked_today(db: Session, user: User) -> int:
+    """Kolik otázek „Zeptej se AI“ uživatel položil za posledních 24 hodin."""
+    return db.scalar(
+        select(func.count())
+        .select_from(LessonQuestion)
+        .join(Subtopic, Subtopic.id == LessonQuestion.subtopic_id)
+        .join(Subject, Subject.id == Subtopic.subject_id)
+        .where(Subject.user_id == user.id, LessonQuestion.created_at >= utcnow() - timedelta(days=1))
+    )
+
+
+def check_ask_limit(db: Session, user: User) -> None:
+    """Základ má „Zeptej se AI“ omezené (chat umí spotřebovat nejvíc volání), Premium ne."""
+    if user.unlimited:
+        return
+    limit = get_settings().ask_limit_per_day
+    if asked_today(db, user) >= limit:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Dnes už jsi položil {limit} otázek AI (limit tarifu Základ). Zkus to zítra, "
+            "nebo si řekni o Premium.",
+        )
+
+
+def quiz_questions(user: User) -> int:
+    settings = get_settings()
+    return settings.premium_quiz_questions if user.unlimited else settings.quiz_questions
 
 
 def check_subject_limit(db: Session, user: User) -> None:

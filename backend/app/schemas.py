@@ -226,6 +226,19 @@ class FlashcardOut(BaseModel):
     box: int
 
 
+class PlanOut(BaseModel):
+    """Tarif uživatele a kolik z něj dnes využil. U Premium jsou limity None (= bez omezení)."""
+
+    premium: bool
+    ai_used_today: int
+    ai_limit_per_day: int | None
+    asked_today: int
+    ask_limit_per_day: int | None
+    quiz_questions: int
+    max_files: int | None
+    max_upload_mb: int | None
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=3, max_length=500)
 

@@ -643,3 +643,60 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Proč se otázky ukládají?** Aby student viděl, na co se už ptal, a AI mohla navázat. Navíc z nich jde v budoucnu poznat, čemu studenti nerozumí.
 
 **Tahák:** Pod výkladem se student zeptá AI. Ta dostane výklad, podklady, úroveň studenta a poslední 3 otázky, odpoví krátce a jen k učivu – jinak zdvořile odmítne. Otázky se ukládají do nové tabulky a každá se počítá do limitu AI.
+
+---
+
+## 15. Tarify Základ / Premium a kvóta Gemini
+
+### Krok 23: Proč se uživateli hned ukázalo „AI má teď moc požadavků“
+
+**Problém:** nový uživatel udělal jeden test a hned dostal chybu „AI má teď moc požadavků (limit bezplatného tarifu)“. Nebyl to náš limit (ten by napsal „Moc rychle za sebou“ nebo „Dnešní limit AI…“), ale **chyba 429 přímo od Googlu**. Celá aplikace používá **jeden API klíč v bezplatném tarifu**, takže kvóta Gemini (požadavky za minutu a za den, pro každý model zvlášť) je **společná pro všechny uživatele**. Když ji vyčerpá kdokoli (nebo moje testování), zasekne se to všem. Navíc výklad bez podkladů používá vyhledávání Google, které má vlastní a ještě menší kvótu – a při jeho 429 aplikace zbytečně opakovala pokusy i u záložního modelu.
+
+**Co se změnilo v AI vrstvě:**
+
+1. **Denní kvóta se pozná** (`_daily_quota` – v chybě od Googlu je `PerDay`). Pak nemá smysl čekat a opakovat – aplikace hned zkusí další model a uživatel dostane pravdivou hlášku, že došla kvóta celé aplikace, ne jeho.
+2. **Víc záložních modelů:** `GEMINI_FALLBACK_MODEL` může obsahovat víc modelů oddělených čárkou. Každý model má vlastní bezplatnou kvótu, takže víc modelů = víc požadavků za den.
+3. **Došla kvóta vyhledávání → výklad bez něj:** při 429 s vyhledáváním se stejný model hned zkusí bez vyhledávání (výklad bude jen bez odkazů na zdroje).
+
+### Krok 24: Tarify Základ a Premium
+
+**Cíl:** běžný uživatel se musí dát normálně učit, ale aplikace musí šetřit kvótu AI. Omezují se proto hlavně věci, které kvótu stojí nejvíc, a ne samotné učení.
+
+| | Základ (každý) | Premium (dá admin) |
+|---|---|---|
+| Generování AI | 30 za 24 h, 5 za minutu | bez omezení |
+| Procvičovací test | 5 otázek | 10 otázek |
+| Nahrání podkladů | max. 3 soubory po 5 MB | bez omezení |
+| „Zeptej se AI“ | 10 otázek za 24 h | bez omezení |
+| Výklad, kartičky, vstupní test, opakování | stejné | stejné |
+
+**Jak:**
+
+- Premium je stávající „neomezený přístup“ (`User.unlimited`) – **žádná změna databáze**, jen se v aplikaci jmenuje Premium. Admin ho dává v administraci.
+- Všechny hodnoty jsou v `config.py` / `.env` (`MAX_FILES`, `MAX_UPLOAD_MB`, `QUIZ_QUESTIONS`, `PREMIUM_QUIZ_QUESTIONS`, `ASK_LIMIT_PER_DAY`), dají se změnit bez úpravy kódu.
+- Limit otázek AI (`limits.check_ask_limit`) se počítá z tabulky `lesson_questions` za posledních 24 hodin. Kontroluje se před `check_ai_limit`, takže zamítnutá otázka se nezapočítá do generování.
+- `GET /api/auth/plan` vrátí tarif a dnešní využití, na přehledu je karta „Tarif Základ“ s ukazateli „Generování AI 4 / 30“ a „Otázky Zeptej se AI 2 / 10“.
+
+**Proč takhle (výhodné pro obě strany):**
+
+- **Student:** základ učení (výklad, kartičky, testy, opakování) funguje stejně. Vidí, kolik mu zbývá, takže ho limit nepřekvapí.
+- **Provozovatel:** nejdražší jsou velké podklady (víc tokenů, fotky čte AI po dávkách), dlouhé testy a chat (jedno volání na každou otázku). Právě ty má Základ menší.
+- **Vstupní test zůstal 2 otázky na podtéma i v Základu** – s jednou otázkou by zvládnutí bylo jen 0 nebo 100 % a celé přizpůsobení výkladu by přestalo dávat smysl.
+- **Limity za 24 h, ne do půlnoci** – nejdou obejít čekáním na půlnoc (stejně jako v Kroku 3).
+
+### Testy (`tests/test_plans.py` 7 testů, celkem 133 testů prošlo)
+
+- Denní kvóta Googlu: hned záložní model bez čekání, víc záložních modelů popořadě, srozumitelná hláška, když dojde u všech.
+- Došla kvóta vyhledávání: stejný model bez vyhledávání, bez čekání.
+- `/api/auth/plan` pro Základ i Premium.
+- Procvičovací test: Základ 5 otázek, Premium 10.
+- „Zeptej se AI“: po vyčerpání limitu 429 a AI se nevolá, Premium limit nemá.
+- Kartu tarifu jsem zkontroloval v prohlížeči (světlý i tmavý režim).
+
+### Otázky
+
+**Proč nepřidat víc kvóty?** Bezplatný tarif Googlu je pevný. Řešení jsou dvě: víc modelů (každý má vlastní kvótu) nebo zapnout placení v Google AI Studio – pak jsou limity mnohonásobně vyšší a malý model stojí zlomky korun za požadavek.
+
+**Jak se uživatel dostane k Premium?** Teď ho ručně dává admin (učitelé, testeři). Placení přes platební bránu by bylo další rozšíření – kód je na to připravený, Premium je jen jeden příznak u uživatele.
+
+**Tahák:** Chyba nebyla v našem limitu, ale ve společné bezplatné kvótě Gemini. Aplikace teď denní kvótu pozná, přeskočí na další model a výklad udělá i bez vyhledávání. Tarif Základ omezuje jen drahé věci (podklady, délku testů, chat), Premium nemá omezení a v databázi je to stávající „neomezený přístup“.

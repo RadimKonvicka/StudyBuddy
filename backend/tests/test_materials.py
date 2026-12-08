@@ -195,7 +195,7 @@ def test_nahrani_chyby(client, auth_headers, fake_ai, monkeypatch):
     assert r.status_code == 422 and "málo textu" in r.json()["detail"]
 
     r = upload(client, auth_headers, [(f"{i}.txt", NOTES.encode(), "text/plain") for i in range(6)])
-    assert r.status_code == 422 and "1 až 5" in r.json()["detail"]
+    assert r.status_code == 422 and "1 až 3" in r.json()["detail"]
 
     monkeypatch.setattr(get_settings(), "max_upload_mb", 0)
     r = upload(client, auth_headers, [("velky.txt", NOTES.encode(), "text/plain")])
@@ -238,7 +238,8 @@ def fake_photos(monkeypatch):
     return batches
 
 
-def test_tema_z_fotek(client, auth_headers, fake_ai, fake_photos):
+def test_tema_z_fotek(client, auth_headers, fake_ai, fake_photos, monkeypatch):
+    monkeypatch.setattr(get_settings(), "max_files", 5)
     r = upload(
         client,
         auth_headers,
@@ -278,7 +279,7 @@ def test_neomezeny_pristup_bez_limitu_nahravani(client, admin, auth_headers, fak
     files = [(f"{i}.txt", NOTES.encode(), "text/plain") for i in range(6)]
     files += [(f"foto{i}.jpg", b"jpeg", "image/jpeg") for i in range(10)]
 
-    # admin: víc než 5 souborů i nad limit velikosti
+    # admin (Premium): víc než 3 soubory i nad limit velikosti
     r = upload(client, admin, files)
     assert r.status_code == 201, r.text
     assert len(r.json()["materials"]) == 16
@@ -289,7 +290,7 @@ def test_neomezeny_pristup_bez_limitu_nahravani(client, admin, auth_headers, fak
     assert r.status_code == 413
     monkeypatch.setattr(get_settings(), "max_upload_mb", 10)
     r = upload(client, auth_headers, files)
-    assert r.status_code == 422 and "1 až 5" in r.json()["detail"]
+    assert r.status_code == 422 and "1 až 3" in r.json()["detail"]
 
     # uživatel, kterému admin dal neomezený přístup, limity nemá
     me = client.get("/api/auth/me", headers=auth_headers).json()

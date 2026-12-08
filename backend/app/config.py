@@ -20,7 +20,9 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
-    gemini_fallback_model: str = "gemini-3.6-flash"  # prázdné = bez záložního modelu
+    # Záložní modely oddělené čárkou (zkouší se popořadě, prázdné = bez zálohy). Každý model má
+    # u Googlu vlastní bezplatnou kvótu, takže další model = víc požadavků za den.
+    gemini_fallback_model: str = "gemini-3.6-flash"
     ai_request_timeout: int = 50  # max. sekund na jeden pokus
     ai_total_timeout: int = 110  # max. sekund na všechny pokusy dohromady (frontend čeká 120 s)
     ai_retries: int = 3  # kolikrát zkusit jeden model při přetížení (429, 5xx)
@@ -30,10 +32,18 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:4321,http://127.0.0.1:4321"
 
-    max_upload_mb: int = 10
     max_text_chars: int = 200_000
 
-    # Ochrana proti zneužití AI (každé volání Gemini spotřebuje kvótu API klíče)
+    # Tarify: „Základ“ (každý uživatel) a „Premium“ (admin a ti, kterým ho admin dal – v DB
+    # tabulka unlimited_access). Základ šetří kvótu AI hlavně na drahých věcech (velké podklady,
+    # dlouhé testy, chat), ale učit se dá normálně. Premium nemá žádné z těchto omezení.
+    max_files: int = 3  # Základ: max. souborů najednou
+    max_upload_mb: int = 5  # Základ: max. velikost jednoho souboru
+    quiz_questions: int = 5  # Základ: otázek v procvičovacím testu
+    premium_quiz_questions: int = 10  # Premium: otázek v procvičovacím testu
+    ask_limit_per_day: int = 10  # Základ: otázek „Zeptej se AI“ za 24 hodin
+
+    # Ochrana proti zneužití AI (každé volání Gemini spotřebuje kvótu API klíče) – jen Základ
     ai_limit_per_minute: int = 5  # max. volání AI jednoho uživatele za poslední minutu
     ai_limit_per_day: int = 30  # max. volání AI jednoho uživatele za posledních 24 hodin
     max_subjects_per_user: int = 20  # max. počet témat na uživatele

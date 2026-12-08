@@ -1,5 +1,5 @@
 ---
-// prehled: statistiky uzivatele, nesplnene ukoly od ucitele a seznam jeho temat
+// prehled: statistiky uzivatele, tarif (Zaklad / Premium), nesplnene ukoly od ucitele a seznam jeho temat
 import Layout from "../layouts/Layout.astro";
 ---
 <Layout title="Přehled">
@@ -17,6 +17,8 @@ import Layout from "../layouts/Layout.astro";
       <div class="text-xs text-accent">Opakovat →</div>
     </a>
   </div>
+
+  <section id="plan-box" class="card p-4 mt-3" aria-labelledby="plan-title" hidden></section>
 
   <section id="progress-box" class="card p-4 mt-3" hidden>
     <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
@@ -125,6 +127,42 @@ import Layout from "../layouts/Layout.astro";
     xpChart(document.getElementById("xp-chart"), stats.days);
   }
 
+  // ukazatel „použito X z Y“ (u Premium bez limitu jen číslo)
+  function usage(label, used, limit) {
+    if (limit === null) {
+      return `<div><div class="text-sm text-muted">${label}</div><div class="font-semibold tabular-nums">${used} <span class="text-sm font-normal text-muted">bez omezení</span></div></div>`;
+    }
+    const pct = Math.min(100, Math.round((used / limit) * 100));
+    return `
+      <div>
+        <div class="flex justify-between text-sm"><span class="text-muted">${label}</span><span class="tabular-nums">${used} / ${limit}</span></div>
+        <div class="h-2 mt-1 rounded-full bg-surface-2 overflow-hidden" role="progressbar" aria-label="${label}"
+          aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${used}">
+          <div class="h-full rounded-full ${pct >= 100 ? "bg-weak" : "bg-accent"}" style="width:${pct}%"></div>
+        </div>
+      </div>`;
+  }
+
+  async function loadPlan() {
+    const plan = await api("/api/auth/plan");
+    const box = document.getElementById("plan-box");
+    const perks = plan.premium
+      ? `Máš všechno bez omezení: testy po ${plan.quiz_questions} otázkách, libovolně velké podklady a otázky AI.`
+      : `Základ: testy po ${plan.quiz_questions} otázkách, nahrání max. ${plan.max_files} soubory po ${plan.max_upload_mb} MB.
+         <span class="text-ink">Premium</span> má delší testy (10 otázek), podklady i otázky AI bez omezení – požádej o něj správce aplikace.`;
+    box.innerHTML = `
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="plan-title" class="font-semibold">Tarif ${plan.premium ? "Premium" : "Základ"}</h2>
+        <span class="text-xs text-muted">počítá se za posledních 24 hodin</span>
+      </div>
+      <div class="grid sm:grid-cols-2 gap-3 mt-3">
+        ${usage("Generování AI", plan.ai_used_today, plan.ai_limit_per_day)}
+        ${usage("Otázky „Zeptej se AI“", plan.asked_today, plan.ask_limit_per_day)}
+      </div>
+      <p class="text-sm text-muted mt-3">${perks}</p>`;
+    box.hidden = false;
+  }
+
   async function load() {
     try {
       const [me, subjects, review] = await Promise.all([api("/api/auth/me"), api("/api/subjects"), api("/api/review")]);
@@ -151,4 +189,5 @@ import Layout from "../layouts/Layout.astro";
   load();
   loadAssignments().catch(() => {});
   loadProgress().catch(() => {});
+  loadPlan().catch(() => {});
 </script>

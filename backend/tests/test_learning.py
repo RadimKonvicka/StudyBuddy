@@ -43,8 +43,8 @@ def fake_ai(monkeypatch):
             flashcards=[ai.AIFlashcard(front=f"Pojem {i}", back=f"Vysvětlení {i}") for i in range(3)],
         )
 
-    def quiz(title, level_note, subtopic, description, level, previous, material=""):
-        calls["quiz"] = {"level": level, "previous": previous, "material": material}
+    def quiz(title, level_note, subtopic, description, level, previous, material="", count=5):
+        calls["quiz"] = {"level": level, "previous": previous, "material": material, "count": count}
         return ai._clean_questions([_q(0, n) for n in range(5)], 1)
 
     def extend(title, level, existing, material):

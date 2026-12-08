@@ -1,5 +1,5 @@
 ---
-// administrace: prehled vsech uzivatelu a prepinani neomezeneho pristupu (jen pro admina)
+// administrace: prehled vsech uzivatelu a prepinani Premium (neomezeny pristup) (jen pro admina)
 import Layout from "../layouts/Layout.astro";
 ---
 <Layout title="Administrace">
@@ -12,7 +12,7 @@ import Layout from "../layouts/Layout.astro";
   <div id="summary" class="flex flex-wrap gap-3 mt-5"></div>
 
   <form id="grant-form" class="card p-5 mt-4 space-y-3 max-w-xl" novalidate hidden>
-    <h2 class="font-semibold">Dát přístup bez limitů</h2>
+    <h2 class="font-semibold">Dát Premium (bez limitů)</h2>
     <div>
       <label class="label" for="grant-email">E-mail uživatele</label>
       <div class="flex flex-col sm:flex-row gap-2">
@@ -50,7 +50,7 @@ import Layout from "../layouts/Layout.astro";
     if (u.is_admin) return `<span class="chip bg-accent-soft text-accent">Admin</span>`;
     return `<label class="inline-flex items-center gap-2 cursor-pointer">
       <input type="checkbox" class="unlimited h-4 w-4 accent-[var(--accent)]" data-id="${u.id}" ${u.unlimited ? "checked" : ""} />
-      <span class="${u.unlimited ? "text-ink" : "text-muted"}">bez limitů</span>
+      <span class="${u.unlimited ? "text-ink" : "text-muted"}">Premium</span>
     </label>`;
   }
 
@@ -146,7 +146,7 @@ import Layout from "../layouts/Layout.astro";
         body: { unlimited: box.checked },
       });
       users = users.map((u) => (u.id === id ? updated : u));
-      toast(`${updated.display_name}: ${updated.unlimited ? "bez limitů" : "běžné limity"}`, "success");
+      toast(`${updated.display_name}: ${updated.unlimited ? "má Premium" : "tarif Základ"}`, "success");
       render();
     } catch (err) {
       box.checked = !box.checked;
@@ -173,7 +173,7 @@ import Layout from "../layouts/Layout.astro";
       const updated = await api("/api/admin/unlimited", { method: "POST", body: { email } });
       users = users.map((u) => (u.id === updated.id ? updated : u));
       grantEmail.value = "";
-      toast(`${updated.display_name} (${updated.email}) má teď přístup bez limitů.`, "success");
+      toast(`${updated.display_name} (${updated.email}) má teď Premium.`, "success");
       render();
     } catch (err) {
       grantError.textContent = err.message;

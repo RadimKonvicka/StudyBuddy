@@ -24,7 +24,7 @@ from ..documents import (
 from ..access import get_subject, get_subtopic, subtopic_out
 from ..database import get_db
 from ..deps import get_current_user
-from ..limits import check_ai_limit, check_subject_limit
+from ..limits import check_ai_limit, check_ask_limit, check_subject_limit, quiz_questions
 from ..models import Flashcard, Lesson, LessonQuestion, Material, Question, Quiz, Subject, Subtopic, User
 from ..schemas import (
     FlashcardOut,
@@ -44,7 +44,6 @@ from ..progress import mastery_level
 router = APIRouter(tags=["Učení"])
 
 
-MAX_FILES = 5  # admin a uživatelé s neomezeným přístupem tento limit nemají
 PHOTOS_PER_CALL = 8  # kolik fotek nejvýš pošleme AI v jednom požadavku
 PHOTO_BATCH_BYTES = 15 * 1024 * 1024  # Gemini přijme v jednom požadavku jen omezené množství dat
 
@@ -179,13 +178,15 @@ def _photo_batches(photos: list[tuple[str, bytes, str]]):
 def _read_files(files: list[UploadFile], user: User) -> list[tuple[str, str]]:
     """Přečte nahrané soubory → seznam (název, text). Společné pro nové téma i přidání podkladů.
 
-    Text z dokumentů přečte Python, text z fotek a naskenovaných PDF přepíše AI (`ai.read_photos`). Admin a uživatelé
-    s neomezeným přístupem nemají limit počtu ani velikosti souborů.
+    Text z dokumentů přečte Python, text z fotek a naskenovaných PDF přepíše AI (`ai.read_photos`). Tarif Základ má limit počtu
+    (MAX_FILES) a velikosti (MAX_UPLOAD_MB) souborů, Premium ne.
     """
     settings = get_settings()
     unlimited = user.unlimited
-    if not files or (not unlimited and len(files) > MAX_FILES):
-        raise HTTPException(422, f"Nahraj 1 až {MAX_FILES} souborů.")
+    if not files or (not unlimited and len(files) > settings.max_files):
+        raise HTTPException(
+            422, f"Nahraj 1 až {settings.max_files} soubory (tarif Základ, Premium nemá omezení)."
+        )
 
     max_bytes = settings.max_upload_mb * 1024 * 1024
     materials: list[tuple[str, str | None]] = []  # u fotek je text zatím None, doplní ho AI
@@ -197,7 +198,9 @@ def _read_files(files: list[UploadFile], user: User) -> list[tuple[str, str]]:
         else:
             data = f.file.read(max_bytes + 1)  # nečteme víc, než je limit
             if len(data) > max_bytes:
-                raise HTTPException(413, f"„{name}“ je větší než {settings.max_upload_mb} MB.")
+                raise HTTPException(
+                    413, f"„{name}“ je větší než {settings.max_upload_mb} MB (tarif Základ, Premium nemá omezení)."
+                )
         mime = photo_type(name)
         if mime:
             if not data:
@@ -339,6 +342,7 @@ def ask_about_lesson(
     Otázku mimo učivo zdvořile odmítne. Každá otázka je volání AI, proto se počítá do limitů.
     """
     subtopic = get_subtopic(db, subtopic_id, user)  # cizí podtéma → 404 a nic se nezapočítá
+    check_ask_limit(db, user)
     check_ai_limit(db, user)
     subject = subtopic.subject
     answer = _ai_call(
@@ -407,6 +411,7 @@ def create_practice_quiz(
         _level(subtopic),
         previous,
         material=subject.material_text,
+        count=quiz_questions(user),
     )
     quiz = Quiz(subject=subject, subtopic=subtopic, kind="practice")
     quiz.questions = [

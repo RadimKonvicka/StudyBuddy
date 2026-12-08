@@ -128,14 +128,24 @@ _sleep = time.sleep  # v testech se nahradí, aby testy nečekaly
 
 
 def _models() -> list[str]:
-    """Pořadí modelů, které se zkouší: hlavní, pak záložní (pokud je nastavený a je jiný)."""
+    """Pořadí modelů, které se zkouší: hlavní, pak záložní.
+
+    Záložních modelů může být víc (GEMINI_FALLBACK_MODEL oddělené čárkou). Každý model má
+    v bezplatném tarifu Googlu vlastní kvótu, takže víc modelů = víc požadavků za den.
+    """
     settings = get_settings()
     models = []
-    for name in (settings.gemini_model, settings.gemini_fallback_model):
+    for name in [settings.gemini_model, *(settings.gemini_fallback_model or "").split(",")]:
         name = (name or "").strip()
         if name and name not in models:
             models.append(name)
     return models
+
+
+def _daily_quota(err: genai_errors.APIError) -> bool:
+    """429 kvůli vyčerpané DENNÍ kvótě (ne minutové) – čekat pár sekund nemá smysl."""
+    text = f"{err.message} {err.details}".lower().replace(" ", "")
+    return err.code == 429 and ("perday" in text or "requestsperday" in text)
 
 
 def _search_allowed(model: str) -> bool:
@@ -184,8 +194,13 @@ def _api_error(err: genai_errors.APIError, model: str) -> AIError:
     text = str(err.message or "").lower()
     if err.code in (401, 403) or (err.code == 400 and "api key" in text):
         return AIError("Gemini odmítl API klíč. Zkontroluj GEMINI_API_KEY v backend/.env.", 503, fallback=False)
+    if _daily_quota(err):
+        return AIError(
+            "Denní kvóta AI pro celou aplikaci je teď vyčerpaná (bezplatný tarif Googlu). "
+            "Zkus to prosím později – tvůj vlastní limit tím nepřichází.", 503
+        )
     if err.code == 429:
-        return AIError("AI má teď moc požadavků (limit bezplatného tarifu). Zkus to za minutu.", 503)
+        return AIError("AI má teď moc požadavků od všech uživatelů. Zkus to prosím za minutu.", 503)
     if err.code in RETRY_CODES:
         return AIError("AI je teď přetížená. Zkus to prosím za chvíli znovu.", 503)
     if err.code == 404:
@@ -246,12 +261,15 @@ def _try_model(
             response = client.models.generate_content(model=model, contents=prompt, config=config)
         except genai_errors.APIError as err:
             log.warning("Gemini %s, pokus %d: chyba %s %s", model, attempt, err.code, err.message)
-            if search and err.code == 400 and "api key" not in str(err.message or "").lower():
-                # model vyhledávání neumí (nebo ho teď odmítl) – výklad uděláme bez něj, hned a bez čekání
-                log.warning("Gemini %s: vyhledávání na webu odmítnuto, zkouším bez něj", model)
+            if search and err.code in (400, 429) and "api key" not in str(err.message or "").lower():
+                # model vyhledávání neumí, nebo došla kvóta vyhledávání (ta je u Googlu zvlášť a menší)
+                # – výklad uděláme bez něj, hned a bez čekání
+                log.warning("Gemini %s: vyhledávání na webu odmítnuto (%s), zkouším bez něj", model, err.code)
                 search = False
                 attempt -= 1
                 continue
+            if _daily_quota(err):
+                raise _api_error(err, model)  # dnes už nepůjde – rovnou další model, bez čekání
             if err.code in RETRY_CODES and attempt < settings.ai_retries:
                 _wait(attempt, deadline)
                 continue
@@ -560,8 +578,10 @@ def generate_quiz(
     level: str | None,
     previous: list[str],
     material: str = "",
+    count: int = 5,
 ) -> list[AIQuestion]:
-    """Procvičovací test k jednomu podtématu (5 otázek), obtížnost podle úrovně studenta."""
+    """Procvičovací test k jednomu podtématu (`count` otázek: Základ 5, Premium 10),
+    obtížnost podle úrovně studenta."""
     previous_text = "\n".join(f"- {p}" for p in previous[-20:]) or "- (žádné)"
     difficulty = {
         None: "střední obtížnost",
@@ -574,7 +594,7 @@ def generate_quiz(
 <poznamka>{level_note or "bez poznámky"}</poznamka>
 Podtéma: {subtopic} – {description}
 
-{_material_block(material) if material else ""}Vytvoř procvičovací test: přesně 5 otázek {scope} ({difficulty}).
+{_material_block(material) if material else ""}Vytvoř procvičovací test: přesně {count} otázek {scope} ({difficulty}).
 Pole "subtopic" bude u všech otázek 0. {QUESTION_RULES}
 {SOURCE_RULE if material else ""}
 Neopakuj tyto už položené otázky (když v podkladech na nové otázky není dost učiva, ptej se na stejné
@@ -582,7 +602,7 @@ učivo jinak):
 {previous_text}"""
 
     def check(quiz: AIQuiz) -> AIQuiz:
-        quiz.questions = _clean_questions(quiz.questions, 1)[:8]
+        quiz.questions = _clean_questions(quiz.questions, 1)[:count]
         if len(quiz.questions) < 3:
             raise AIError("AI nevytvořila použitelný test. Zkus to prosím znovu.")
         return quiz

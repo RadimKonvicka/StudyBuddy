@@ -2,8 +2,8 @@
 // podkladu k existujicimu tematu. Fotky se pred odeslanim zmensi, aby nahravani bylo rychle.
 import { esc } from "./dom.js";
 
-export const MAX_FILES = 5;
-export const MAX_MB = 10;
+export const MAX_FILES = 3; // tarif Zaklad – stejne jako MAX_FILES / MAX_UPLOAD_MB na backendu
+export const MAX_MB = 5;
 export const PHOTOS_PER_CALL = 8; // stejne jako na backendu – fotky cte AI po davkach
 const DOCS = [".pdf", ".docx", ".pptx", ".txt", ".md"];
 const PHOTOS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"];
@@ -16,7 +16,7 @@ export const isPhoto = (f) => PHOTOS.includes(ext(f.name)) || f.type.startsWith(
 
 /** Text pod vyberem souboru podle toho, jestli ma uzivatel limity. */
 export const limitsText = (unlimited) =>
-  unlimited ? "bez omezení počtu a velikosti" : `max. ${MAX_FILES} souborů po ${MAX_MB} MB`;
+  unlimited ? "Premium: bez omezení počtu a velikosti" : `max. ${MAX_FILES} soubory po ${MAX_MB} MB (Premium bez omezení)`;
 
 /** Jak dlouho cekat na odpoved: kazda davka fotek je jedno volani AI navic. PDF muze byt
  *  naskenovane (to pozna az backend) – pak ho AI cte jako fotky, proto se pocita taky. */
@@ -59,7 +59,7 @@ export function filePicker({ inputs, drop, list, onError, onChange = () => {}, i
       const key = fileKey(original);
       if (added.has(key)) continue;
       if (!unlimited && picker.files.length >= MAX_FILES) {
-        onError(`Najednou jde nahrát nejvýš ${MAX_FILES} souborů.`);
+        onError(`Najednou jde nahrát nejvýš ${MAX_FILES} soubory (tarif Základ, Premium nemá omezení).`);
         break;
       }
       let f = original;
