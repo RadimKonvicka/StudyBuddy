@@ -140,11 +140,34 @@ class MaterialOut(BaseModel):
     chars: int  # kolik znaků textu se ze souboru přečetlo
 
 
+class MasteryPointOut(BaseModel):
+    at: datetime
+    mastery: int
+
+
 class SubjectOut(SubjectListItem):
     subtopics: list[SubtopicOut]
     quizzes: list[QuizBrief]
     materials: list[MaterialOut] = []
     materials_truncated: bool = False  # podklady byly delší, než AI zvládne – část se nepoužila
+    history: list[MasteryPointOut] = []  # zvládnutí tématu po každém testu (graf)
+
+
+class DayStat(BaseModel):
+    day: date
+    xp: int
+    quizzes: int
+    cards: int
+
+
+class StatsOut(BaseModel):
+    """Pokrok uživatele za posledních `len(days)` dní (dny bez aktivity mají nuly)."""
+
+    days: list[DayStat]
+    xp: int
+    active_days: int
+    quizzes: int
+    cards: int
 
 
 class QuestionOut(BaseModel):

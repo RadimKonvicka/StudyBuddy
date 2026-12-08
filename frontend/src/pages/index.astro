@@ -18,6 +18,14 @@ import Layout from "../layouts/Layout.astro";
     </a>
   </div>
 
+  <section id="progress-box" class="card p-4 mt-3" hidden>
+    <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+      <h2 class="font-semibold">Body XP za posledních 30 dní</h2>
+      <p class="text-sm text-muted" id="progress-summary"></p>
+    </div>
+    <div id="xp-chart"></div>
+  </section>
+
   <section id="assignments-box" hidden>
     <h2 class="text-lg font-semibold mt-8 mb-3">Úkoly od učitele</h2>
     <div id="assignments" class="grid gap-3"></div>
@@ -35,6 +43,8 @@ import Layout from "../layouts/Layout.astro";
   import { esc, toast } from "../lib/dom.js";
   import { masteryBar } from "../lib/learning.js";
   import { dueText, startAssignment, statusChip } from "../lib/groups.js";
+  import { xpChart } from "../lib/charts.js";
+  import { plural } from "../lib/dom.js";
 
   function levelOf(m) {
     if (m === null) return null;
@@ -98,6 +108,23 @@ import Layout from "../layouts/Layout.astro";
     );
   }
 
+  async function loadProgress() {
+    const stats = await api("/api/stats?days=30");
+    const box = document.getElementById("progress-box");
+    box.hidden = false;
+    if (!stats.active_days) {
+      document.getElementById("xp-chart").innerHTML =
+        `<p class="text-sm text-muted">Zatím tu nic není. Graf se začne plnit, jakmile uděláš test nebo zopakuješ kartičky.</p>`;
+      return;
+    }
+    document.getElementById("progress-summary").textContent = [
+      `${stats.active_days} ${plural(stats.active_days, "den", "dny", "dní")} učení`,
+      `${stats.quizzes} ${plural(stats.quizzes, "test", "testy", "testů")}`,
+      `${stats.cards} ${plural(stats.cards, "kartička", "kartičky", "kartiček")}`,
+    ].join(" · ");
+    xpChart(document.getElementById("xp-chart"), stats.days);
+  }
+
   async function load() {
     try {
       const [me, subjects, review] = await Promise.all([api("/api/auth/me"), api("/api/subjects"), api("/api/review")]);
@@ -123,4 +150,5 @@ import Layout from "../layouts/Layout.astro";
 
   load();
   loadAssignments().catch(() => {});
+  loadProgress().catch(() => {});
 </script>

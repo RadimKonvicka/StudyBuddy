@@ -496,3 +496,49 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Co když učitel téma po zadání upraví (přidá podklady)?** Žáci, kteří už začali, mají svou kopii z doby začátku. Kdo začne později, dostane novější verzi.
 
 **Tahák:** Učitel zadá třídě své téma. Žák klikne na Začít a dostane kopii – podtémata, podklady a vstupní test, bez volání AI. Výklady mu AI napíše podle jeho úrovně. Učitel vidí, kdo úkol začal a kdo má všechna podtémata zvládnutá.
+
+## 12. Graf pokroku v čase
+
+### Krok 19: Historie a grafy
+
+**Problém:** aplikace ukazovala jen aktuální stav (zvládnutí, XP). Student neviděl, jestli se zlepšuje, a učitel nepoznal, jestli žák na tématu pracuje.
+
+**Co:**
+
+- **Přehled:** karta „Body XP za posledních 30 dní“ – sloupcový graf po dnech a souhrn (dny učení, testy, kartičky).
+- **Téma:** pod celkovým zvládnutím čára „Vývoj zvládnutí po testech“.
+- **Učitel u žáka:** u každého tématu s aspoň dvěma testy rozbalovací graf vývoje zvládnutí.
+
+**Jak:**
+
+1. Dvě nové tabulky: `daily_stats` (uživatel, den, XP, testy, kartičky – **jeden řádek na den**) a `mastery_points` (téma, zvládnutí, čas – bod po každém testu).
+2. Nový modul `activity.py`: `record_day` přičte k dnešnímu řádku (když není, založí ho), `record_mastery` zapíše průměrné zvládnutí tématu. Volají se tam, kde se přidělují XP – při odevzdání testu a při opakování kartičky.
+3. `GET /api/stats?days=30` vrátí dny od nejstaršího, **dny bez aktivity doplní nulami** (graf nemá díry), plus součty.
+4. `SubjectOut.history` – body grafu jsou přímo v detailu tématu, takže je dostane i učitel na stránce žáka bez dalšího endpointu.
+5. Grafy kreslí `lib/charts.js` jako SVG bez knihovny.
+
+**Proč takhle:**
+
+- **Řádek na den, ne na každou kartičku** – při 50 kartičkách denně by tabulka rychle rostla. Takhle přibude nejvýš jeden řádek denně na uživatele.
+- **Nové tabulky, ne nové sloupce** – na Neonu se nic nerozbije. Historie z doby před nasazením ale není (nikde se neukládala), grafy se plní od nasazení.
+- **Vlastní SVG místo knihovny (Chart.js apod.)** – knihovna má stovky kB, dva jednoduché grafy jsou pár desítek řádků. Stránka zůstane rychlá i na mobilu.
+- **Jedna řada = jedna barva aplikace, bez legendy** – co graf ukazuje, říká nadpis. Popisky mají barvu textu, ne dat, aby byly čitelné ve světlém i tmavém režimu (kontrast barvy grafu proti pozadí jsem ověřil skriptem, ≥ 3 : 1).
+- **Přístupnost** – na graf jde přejít klávesou Tab a šipkami procházet hodnoty. Pod každým grafem je „Zobrazit jako tabulku“ – hodnota tak nikdy není jen v bublině nad grafem.
+- **Vodorovné čáry na 50 % a 80 %** – jsou to hranice „slabé“ a „zvládnuté“, takže student na první pohled vidí, kdy se dostal do zelené.
+- **Test se samými chybami se počítá jako den učení**, i když dá 0 XP.
+
+### Testy (`tests/test_stats.py` 5 testů, celkem 115 testů prošlo)
+
+- Odevzdaný test zapíše dnešní XP a test a bod grafu tématu (průměr podtémat).
+- Procvičovací test přidá další bod se správně přepočítaným průměrem.
+- Opakování kartiček: počet a XP (2 za „umím“, 1 za „neumím“).
+- Rozsah dní: záznam starší než 30 dní se nepočítá, prázdné dny jsou nuly, `days=7` funguje, `days=3` je 422, bez přihlášení 401.
+- Cizí statistiky nejsou vidět a test bez bodů je pořád aktivní den.
+
+### Otázky
+
+**Proč nemáte historii i za dobu před touto funkcí?** Dřív se ukládal jen aktuální stav. Zpětně by šly odhadnout jen testy, ne kartičky, takže by graf lhal. Raději začíná čistě.
+
+**Proč osa X u zvládnutí není čas, ale pořadí testů?** Víc testů v jeden den by se slilo do jednoho bodu. Datum každého bodu je v bublině a v tabulce.
+
+**Tahák:** Při každém testu a kartičce si zapíšu, co uživatel ten den udělal (jeden řádek na den), a po testu i zvládnutí tématu. Přehled ukazuje XP za 30 dní, téma vývoj zvládnutí. Grafy jsou vlastní SVG bez knihovny, ovladatelné klávesnicí a s tabulkou jako alternativou.

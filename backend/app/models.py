@@ -8,8 +8,12 @@ Struktura učení:
               ├─< Subtopic (podtéma; mastery = jak dobře ho uživatel zvládá, 0–100)
               │     ├── Lesson (výklad od AI, nejvýš jeden)
               │     └─< Flashcard (kartičky pro opakování, Leitnerův systém)
-              └─< Quiz (vstupní test „entry“ nebo procvičovací „practice“)
-                    └─< Question (otázka ABCD + odpověď uživatele)
+              ├─< Quiz (vstupní test „entry“ nebo procvičovací „practice“)
+              │     └─< Question (otázka ABCD + odpověď uživatele)
+              └─< MasteryPoint (průměrné zvládnutí tématu po každém testu – graf pokroku)
+
+Statistiky po dnech (graf na přehledu):
+    User ─< DailyStat (jeden řádek na den: získané XP, odevzdané testy, zopakované kartičky)
 
 Třídy (učitel vidí výsledky svých žáků):
     Group (třída s kódem pro připojení) ─< GroupMember (uživatel + role "teacher" | "student")
@@ -91,6 +95,9 @@ class Subject(Base):
     materials: Mapped[list["Material"]] = relationship(
         back_populates="subject", cascade="all, delete-orphan", order_by="Material.id"
     )
+    history: Mapped[list["MasteryPoint"]] = relationship(
+        cascade="all, delete-orphan", order_by="MasteryPoint.id"
+    )
 
     @property
     def material_text(self) -> str:
@@ -169,6 +176,32 @@ class Question(Base):
 
     quiz: Mapped[Quiz] = relationship(back_populates="questions")
     subtopic: Mapped[Subtopic] = relationship()
+
+
+class MasteryPoint(Base):
+    """Průměrné zvládnutí tématu v jednom okamžiku (zapíše se po každém odevzdaném testu)."""
+
+    __tablename__ = "mastery_points"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"), index=True)
+    mastery: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DailyStat(Base):
+    """Co uživatel za jeden den udělal. Jeden řádek na den, ne na každou kartičku – tabulka
+    tak roste nejvýš o řádek denně na uživatele."""
+
+    __tablename__ = "daily_stats"
+    __table_args__ = (UniqueConstraint("user_id", "day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    xp: Mapped[int] = mapped_column(Integer, default=0)
+    quizzes: Mapped[int] = mapped_column(Integer, default=0)
+    cards: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Lesson(Base):

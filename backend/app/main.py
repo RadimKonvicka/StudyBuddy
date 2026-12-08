@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from . import models  # noqa: F401  – registrace tabulek před create_all
 from .config import get_settings
 from .database import Base, engine
-from .routers import admin, assignments, auth, groups, quizzes, review, subjects
+from .routers import admin, assignments, auth, groups, quizzes, review, stats, subjects
 
 settings = get_settings()
 
@@ -76,6 +76,7 @@ app.include_router(quizzes.router)
 app.include_router(review.router)
 app.include_router(groups.router)
 app.include_router(assignments.router)
+app.include_router(stats.router)
 app.include_router(admin.router)
 
 

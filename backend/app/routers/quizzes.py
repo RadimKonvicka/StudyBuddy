@@ -8,6 +8,7 @@ from ..access import get_quiz
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import Quiz, User
+from ..activity import record_day, record_mastery
 from ..progress import XP_CORRECT_ANSWER, award_xp, mastery_level, update_mastery
 from ..schemas import (
     QuestionOut,
@@ -109,6 +110,8 @@ def submit_quiz(
 
     xp = quiz.score * XP_CORRECT_ANSWER
     award_xp(user, xp)
+    record_day(db, user, xp, quizzes=1)  # pro grafy pokroku
+    record_mastery(quiz.subject)
     db.commit()
 
     result = quiz_result(quiz, before, xp)

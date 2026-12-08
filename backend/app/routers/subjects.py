@@ -28,6 +28,7 @@ from ..models import Flashcard, Lesson, Material, Question, Quiz, Subject, Subto
 from ..schemas import (
     FlashcardOut,
     LessonOut,
+    MasteryPointOut,
     MaterialOut,
     QuizBrief,
     QuizCreated,
@@ -88,6 +89,7 @@ def subject_out(subject: Subject) -> SubjectOut:
         ],
         materials=[MaterialOut(id=m.id, filename=m.filename, chars=len(m.text)) for m in subject.materials],
         materials_truncated=any(m.text.endswith(TRUNCATED_MARK) for m in subject.materials),
+        history=[MasteryPointOut(at=h.created_at, mastery=h.mastery) for h in subject.history],
     )
 
 

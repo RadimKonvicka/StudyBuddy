@@ -9,6 +9,7 @@ from ..access import get_flashcard
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import Flashcard, Subject, Subtopic, User
+from ..activity import record_day
 from ..progress import XP_CARD_KNOWN, XP_CARD_UNKNOWN, award_xp, next_review
 from ..schemas import ReviewCard, ReviewIn, ReviewOut, ReviewResult, ReviewSubject, UserOut
 
@@ -74,5 +75,6 @@ def review_card(
     card.box, card.due_date = next_review(card.box, body.known)
     xp = XP_CARD_KNOWN if body.known else XP_CARD_UNKNOWN
     award_xp(user, xp)
+    record_day(db, user, xp, cards=1)  # pro graf pokroku na přehledu
     db.commit()
     return ReviewResult(box=card.box, due_date=card.due_date, xp_gained=xp, user=UserOut.model_validate(user))

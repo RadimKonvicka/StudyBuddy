@@ -14,6 +14,7 @@ import Layout from "../layouts/Layout.astro";
   import { esc, plural, toast } from "../lib/dom.js";
   import { filePicker, limitsText, uploadTimeout } from "../lib/files.js";
   import { AI_TIMEOUT, aiLoading, idFromUrl, masteryBar } from "../lib/learning.js";
+  import { masteryChart } from "../lib/charts.js";
 
   const root = document.getElementById("subject");
   const subjectId = idFromUrl();
@@ -27,7 +28,12 @@ import Layout from "../layouts/Layout.astro";
   function overall() {
     if (subject.mastery === null) return "";
     const level = subject.mastery < 50 ? "weak" : subject.mastery < 80 ? "mid" : "strong";
-    return `<div class="card p-4 mt-4"><div class="text-sm text-muted mb-1">Celkové zvládnutí</div>${masteryBar(subject.mastery, level)}</div>`;
+    return `
+      <div class="card p-4 mt-4">
+        <div class="text-sm text-muted mb-1">Celkové zvládnutí</div>${masteryBar(subject.mastery, level)}
+        <div class="text-sm text-muted mt-4 mb-1">Vývoj zvládnutí po testech</div>
+        <div id="mastery-chart"></div>
+      </div>`;
   }
 
   function render() {
@@ -114,6 +120,8 @@ import Layout from "../layouts/Layout.astro";
     );
     setupDelete();
     setupAdd();
+    const chart = document.getElementById("mastery-chart");
+    if (chart) masteryChart(chart, subject.history);
   }
 
   // --- Pridani podkladu k tematu: AI z nich doplni podtemata, ktera v planu chybi ---

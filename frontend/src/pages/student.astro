@@ -13,6 +13,7 @@ import Layout from "../layouts/Layout.astro";
   import { esc, plural, toast } from "../lib/dom.js";
   import { lastActive, levelOf } from "../lib/groups.js";
   import { idFromUrl, masteryBar } from "../lib/learning.js";
+  import { masteryChart } from "../lib/charts.js";
 
   const LETTERS = ["A", "B", "C", "D"];
   const root = document.getElementById("student");
@@ -44,6 +45,11 @@ import Layout from "../layouts/Layout.astro";
         </div>
         ${subj.level ? `<p class="text-xs text-muted">${esc(subj.level)}</p>` : ""}
         <div class="mt-2">${masteryBar(subj.mastery, levelOf(subj.mastery))}</div>
+        ${subj.history.length > 1 ? `
+          <details class="mt-3">
+            <summary class="text-sm text-accent cursor-pointer">Vývoj zvládnutí (${subj.history.length} testů)</summary>
+            <div class="mt-2" data-history="${subj.id}"></div>
+          </details>` : ""}
 
         <div class="mt-4 grid gap-2">
           ${subj.subtopics.map((s) => `
@@ -139,6 +145,11 @@ import Layout from "../layouts/Layout.astro";
       </div>`;
 
     root.querySelectorAll("[data-quiz]").forEach((btn) => btn.addEventListener("click", () => toggleAnswers(btn)));
+    // graf se kreslí až po rozbalení – zavřený <details> nemá šířku
+    root.querySelectorAll("[data-history]").forEach((el) => {
+      const subj = s.subjects.find((x) => String(x.id) === el.dataset.history);
+      el.closest("details").addEventListener("toggle", () => el.childElementCount || masteryChart(el, subj.history), { once: true });
+    });
   }
 
   async function load() {
