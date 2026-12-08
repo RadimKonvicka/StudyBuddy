@@ -14,6 +14,8 @@ Struktura učení:
 Třídy (učitel vidí výsledky svých žáků):
     Group (třída s kódem pro připojení) ─< GroupMember (uživatel + role "teacher" | "student")
 Role patří k členství ve třídě, ne k účtu – v jedné třídě může být někdo učitel, v jiné žák.
+    Group ─< Assignment (úkol: učitel zadá třídě své téma)
+                └─< AssignmentStart (žák úkol začal = dostal vlastní kopii tématu, Subject)
 
 Ochrana proti zneužití AI:
     User ─< AiCall (jeden záznam = jedno volání AI; podle nich se počítají limity v limits.py)
@@ -214,6 +216,9 @@ class Group(Base):
     members: Mapped[list["GroupMember"]] = relationship(
         back_populates="group", cascade="all, delete-orphan", order_by="GroupMember.id"
     )
+    assignments: Mapped[list["Assignment"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan", order_by="Assignment.id.desc()"
+    )
 
 
 class GroupMember(Base):
@@ -230,6 +235,47 @@ class GroupMember(Base):
 
     group: Mapped[Group] = relationship(back_populates="members")
     user: Mapped[User] = relationship()
+
+
+class Assignment(Base):
+    """Úkol pro třídu: učitel zadá své téma (podtémata, podklady, vstupní test) a termín.
+
+    Žák po kliknutí na „Začít“ dostane vlastní kopii tématu (AssignmentStart). Smazáním původního
+    tématu učitele nebo třídy se smaže i úkol (ON DELETE CASCADE), kopie žáků zůstanou žákům.
+    """
+
+    __tablename__ = "assignments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"), index=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    note: Mapped[str] = mapped_column(String(300), default="")  # pokyny od učitele
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # termín (nepovinný)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    group: Mapped[Group] = relationship(back_populates="assignments")
+    subject: Mapped[Subject] = relationship()
+    created_by: Mapped[User | None] = relationship()
+    starts: Mapped[list["AssignmentStart"]] = relationship(
+        back_populates="assignment", cascade="all, delete-orphan"
+    )
+
+
+class AssignmentStart(Base):
+    """Žák začal úkol: `subject_id` = jeho vlastní kopie tématu. Smaže-li ji, úkol je zase nezačatý."""
+
+    __tablename__ = "assignment_starts"
+    __table_args__ = (UniqueConstraint("assignment_id", "user_id"),)  # každý žák jen jednou
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    assignment: Mapped[Assignment] = relationship(back_populates="starts")
+    subject: Mapped[Subject] = relationship()
 
 
 class AiCall(Base):

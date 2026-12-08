@@ -24,6 +24,7 @@ from ..schemas import (
     StudentDetail,
     StudentRow,
 )
+from .assignments import group_assignments
 from .quizzes import quiz_result
 from .subjects import subject_out
 
@@ -90,7 +91,7 @@ def _group_out(db: Session, group: Group, me: GroupMember) -> GroupOut:
             for m in group.members
             if m.role == "student"
         ]
-    return GroupOut(**_list_item(group, me), students=students)
+    return GroupOut(**_list_item(group, me), students=students, assignments=group_assignments(db, group, me))
 
 
 # --- Moje třídy, založení, připojení --------------------------------------------------------

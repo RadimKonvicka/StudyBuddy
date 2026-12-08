@@ -1,5 +1,5 @@
 ---
-// prehled: statistiky uzivatele a seznam jeho temat
+// prehled: statistiky uzivatele, nesplnene ukoly od ucitele a seznam jeho temat
 import Layout from "../layouts/Layout.astro";
 ---
 <Layout title="Přehled">
@@ -18,6 +18,11 @@ import Layout from "../layouts/Layout.astro";
     </a>
   </div>
 
+  <section id="assignments-box" hidden>
+    <h2 class="text-lg font-semibold mt-8 mb-3">Úkoly od učitele</h2>
+    <div id="assignments" class="grid gap-3"></div>
+  </section>
+
   <h2 class="text-lg font-semibold mt-8 mb-3">Moje témata</h2>
   <div id="subjects" class="grid gap-3">
     <p class="text-muted text-sm">Načítám…</p>
@@ -29,6 +34,7 @@ import Layout from "../layouts/Layout.astro";
   import { updateUser } from "../lib/auth.js";
   import { esc, toast } from "../lib/dom.js";
   import { masteryBar } from "../lib/learning.js";
+  import { dueText, startAssignment, statusChip } from "../lib/groups.js";
 
   function levelOf(m) {
     if (m === null) return null;
@@ -51,6 +57,45 @@ import Layout from "../layouts/Layout.astro";
         </div>
         ${action}
       </div>`;
+  }
+
+  function assignmentCard(a) {
+    const action = a.my_status === "new"
+      ? `<button class="btn-primary" data-start="${a.id}" data-group="${a.group_id}">Začít</button>`
+      : `<a href="/subject?id=${a.my_subject_id}" class="btn-ghost">Pokračovat</a>`;
+    return `
+      <div class="card p-4 flex flex-col sm:flex-row sm:items-center gap-3 border-l-4 border-l-accent">
+        <div class="flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-semibold">${esc(a.title)}</span>${statusChip(a.my_status)}
+          </div>
+          <div class="text-xs text-muted">${esc(a.group_name)} · ${dueText(a.due_date, a.my_status)}</div>
+          ${a.note ? `<p class="text-sm mt-1">${esc(a.note)}</p>` : ""}
+        </div>
+        ${action}
+      </div>`;
+  }
+
+  // ukoly se nactou zvlast – kdyby selhaly, prehled temat se zobrazi i tak
+  async function loadAssignments() {
+    const open = (await api("/api/assignments")).filter((a) => a.my_status !== "done");
+    if (!open.length) return;
+    const box = document.getElementById("assignments");
+    box.innerHTML = open.map(assignmentCard).join("");
+    document.getElementById("assignments-box").hidden = false;
+    box.querySelectorAll("[data-start]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Připravuji…";
+        try {
+          await startAssignment(api, btn.dataset.group, btn.dataset.start);
+        } catch (err) {
+          toast(err.message, "error");
+          btn.disabled = false;
+          btn.textContent = "Začít";
+        }
+      }),
+    );
   }
 
   async function load() {
@@ -77,4 +122,5 @@ import Layout from "../layouts/Layout.astro";
   }
 
   load();
+  loadAssignments().catch(() => {});
 </script>

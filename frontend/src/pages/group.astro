@@ -1,5 +1,5 @@
 ---
-// detail tridy: ucitel vidi prehled zaku, kod pro pripojeni a spravu clenu; zak jen zakladni info
+// detail tridy: ucitel vidi prehled zaku, ukoly, kod pro pripojeni a spravu clenu; zak svoje ukoly
 import Layout from "../layouts/Layout.astro";
 ---
 <Layout title="Třída">
@@ -12,13 +12,14 @@ import Layout from "../layouts/Layout.astro";
   import { api } from "../lib/api.js";
   import { getUser } from "../lib/auth.js";
   import { esc, plural, toast } from "../lib/dom.js";
-  import { lastActive, levelOf, roleChip } from "../lib/groups.js";
+  import { dueText, lastActive, levelOf, roleChip, startAssignment, statusChip } from "../lib/groups.js";
   import { idFromUrl, masteryBar } from "../lib/learning.js";
 
   const root = document.getElementById("group");
   const groupId = idFromUrl();
   const myId = getUser()?.id;
   let group = null;
+  let mySubjects = []; // temata ucitele, ze kterych muze zadat ukol
 
   // --- ucitel ---
 
@@ -48,6 +49,95 @@ import Layout from "../layouts/Layout.astro";
             <div class="text-sm tabular-nums md:text-right"><span class="md:hidden text-muted">Série: </span>${s.streak}</div>
           </a>`).join("")}
       </div>`;
+  }
+
+  // --- ukoly ---
+
+  function assignmentHead(a) {
+    return `
+      <div class="font-semibold">${esc(a.title)}</div>
+      <div class="text-xs text-muted">
+        ${dueText(a.due_date, a.my_status)} · ${a.subtopic_count} podtémat${a.from_materials ? " · z podkladů" : ""}
+        ${a.teacher_name ? ` · zadal(a) ${esc(a.teacher_name)}` : ""}
+      </div>
+      ${a.note ? `<p class="text-sm mt-1">${esc(a.note)}</p>` : ""}`;
+  }
+
+  function teacherAssignment(a) {
+    const total = a.students.length;
+    const rows = a.students.map((s) => `
+      <a href="/student?group=${group.id}&id=${s.user_id}" class="flex flex-wrap items-center gap-3 px-4 py-2 hover:bg-surface-2">
+        <span class="flex-1 min-w-32 truncate">${esc(s.display_name)}</span>
+        ${statusChip(s.status)}
+        <div class="w-full sm:w-64">${s.status === "new" ? "" : masteryBar(s.mastery, levelOf(s.mastery))}</div>
+      </a>`).join("");
+    return `
+      <div class="card">
+        <div class="p-4 flex flex-wrap items-start gap-3">
+          <div class="flex-1 min-w-0">${assignmentHead(a)}</div>
+          <div class="text-sm text-right">
+            <div><b class="tabular-nums">${a.done_count}/${total}</b> splnilo</div>
+            <div class="text-xs text-muted">${a.started_count} začalo</div>
+          </div>
+        </div>
+        ${total ? `
+          <details class="border-t border-line">
+            <summary class="px-4 py-2 text-sm text-accent cursor-pointer">Stav žáků</summary>
+            <div class="divide-y divide-line">${rows}</div>
+          </details>` : ""}
+        <div class="border-t border-line px-4 py-2">
+          <button class="text-sm text-muted hover:text-weak cursor-pointer" data-delete-assignment="${a.id}"
+            data-confirm="Ano, zrušit úkol">Zrušit úkol</button>
+        </div>
+      </div>`;
+  }
+
+  function assignForm() {
+    if (!mySubjects.length) {
+      return `<div class="card p-4 text-sm text-muted">Úkol zadáš z některého svého tématu.
+        <a href="/new" class="text-accent">Vytvoř si téma</a> (z názvu nebo ze svých podkladů) a pak ho tady zadej třídě.</div>`;
+    }
+    const taken = new Set(group.assignments.map((a) => a.title));
+    const options = mySubjects
+      .map((s) => `<option value="${s.id}">${esc(s.title)}${taken.has(s.title) ? " (už zadáno)" : ""}</option>`)
+      .join("");
+    return `
+      <form id="assign-form" class="card p-4 grid gap-3 sm:grid-cols-[1fr_10rem_auto] sm:items-end" novalidate>
+        <div>
+          <label class="label" for="assign-subject">Téma</label>
+          <select class="input" id="assign-subject">${options}</select>
+        </div>
+        <div>
+          <label class="label" for="assign-due">Termín <span class="text-muted font-normal">(nepovinný)</span></label>
+          <input class="input" type="date" id="assign-due" />
+        </div>
+        <button class="btn-primary">Zadat úkol</button>
+        <div class="sm:col-span-3">
+          <label class="label" for="assign-note">Pokyny <span class="text-muted font-normal">(nepovinné)</span></label>
+          <input class="input" id="assign-note" maxlength="300" placeholder="např. Projdi výklad ke všem podtématům a udělej aspoň jeden test." />
+        </div>
+        <p class="text-xs text-muted sm:col-span-3">Každý žák dostane vlastní kopii tématu i se vstupním testem. Výklad mu AI napíše podle toho, jak mu to jde.</p>
+      </form>`;
+  }
+
+  function studentAssignments() {
+    if (!group.assignments.length) {
+      return `<div class="card p-4 text-sm text-muted">Učitel zatím nezadal žádný úkol.</div>`;
+    }
+    return group.assignments.map((a) => {
+      const action = a.my_status === "new"
+        ? `<button class="btn-primary" data-start="${a.id}">Začít</button>`
+        : `<a href="/subject?id=${a.my_subject_id}" class="btn-ghost">${a.my_status === "done" ? "Otevřít" : "Pokračovat"}</a>`;
+      return `
+        <div class="card p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">${statusChip(a.my_status)}</div>
+            <div class="mt-1">${assignmentHead(a)}</div>
+            ${a.my_status === "new" ? "" : `<div class="mt-2">${masteryBar(a.my_mastery, levelOf(a.my_mastery))}</div>`}
+          </div>
+          ${action}
+        </div>`;
+    }).join("");
   }
 
   function memberRow(name, actions) {
@@ -94,7 +184,12 @@ import Layout from "../layouts/Layout.astro";
         <p class="text-xs text-muted w-full">Žáci kód zadají v sekci Třídy. Už připojené žáky nový kód neodpojí.</p>
       </div>
 
-      <h2 class="text-lg font-semibold mt-6 mb-1">Výsledky žáků</h2>
+      <h2 class="text-lg font-semibold mt-6 mb-1">Úkoly</h2>
+      <p class="text-sm text-muted mb-3">Zadej třídě některé své téma a sleduj, kdo ho splnil (všechna podtémata zvládnutá).</p>
+      ${assignForm()}
+      <div class="grid gap-3 mt-3">${group.assignments.map(teacherAssignment).join("")}</div>
+
+      <h2 class="text-lg font-semibold mt-8 mb-1">Výsledky žáků</h2>
       <p class="text-sm text-muted mb-3">Seřazeno od nejslabšího. Kliknutím otevřeš témata a testy žáka.</p>
       ${studentsTable()}
 
@@ -115,6 +210,8 @@ import Layout from "../layouts/Layout.astro";
         <p>${plural(group.teachers.length, "Učitel", "Učitelé", "Učitelé")}: <b>${group.teachers.map((t) => esc(t.display_name)).join(", ")}</b></p>
         <p class="text-sm text-muted mt-2">Učitelé této třídy vidí tvoje témata, zvládnutí podtémat a výsledky testů. Nic ti ale nemůžou změnit ani smazat.</p>
       </div>
+      <h2 class="text-lg font-semibold mt-6 mb-3">Úkoly</h2>
+      <div class="grid gap-3">${studentAssignments()}</div>
       <div class="mt-6">
         <button class="btn-ghost hover:text-weak" data-confirm="Opravdu odejít?" data-remove="${myId}">Odejít ze třídy</button>
       </div>`;
@@ -156,6 +253,42 @@ import Layout from "../layouts/Layout.astro";
   }
 
   function bind() {
+    const form = document.getElementById("assign-form");
+    form?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector("button");
+      btn.disabled = true;
+      try {
+        await api(`/api/groups/${groupId}/assignments`, {
+          method: "POST",
+          body: {
+            subject_id: Number(document.getElementById("assign-subject").value),
+            note: document.getElementById("assign-note").value,
+            due_date: document.getElementById("assign-due").value || null,
+          },
+        });
+        toast("Úkol je zadaný.", "success");
+        await load();
+      } catch (err) {
+        toast(err.message, "error");
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelectorAll("[data-delete-assignment]").forEach((btn) =>
+      btn.addEventListener("click", () => run(btn, async () => {
+        await api(`/api/groups/${groupId}/assignments/${btn.dataset.deleteAssignment}`, { method: "DELETE" });
+        await load();
+      })),
+    );
+
+    root.querySelectorAll("[data-start]").forEach((btn) =>
+      btn.addEventListener("click", () => run(btn, async () => {
+        btn.textContent = "Připravuji…";
+        await startAssignment(api, groupId, btn.dataset.start);
+      })),
+    );
+
     document.getElementById("copy-code")?.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(group.join_code);
@@ -208,6 +341,7 @@ import Layout from "../layouts/Layout.astro";
     }
     try {
       group = await api(`/api/groups/${groupId}`);
+      if (group.role === "teacher") mySubjects = await api("/api/subjects");
       render();
     } catch (err) {
       root.innerHTML = `<p class="text-weak">${esc(err.message)}</p><a href="/groups" class="text-accent text-sm">Zpět na třídy</a>`;

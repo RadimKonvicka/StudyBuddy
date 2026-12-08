@@ -26,3 +26,29 @@ export function levelOf(mastery) {
   if (mastery === null || mastery === undefined) return null;
   return mastery < 50 ? "weak" : mastery < 80 ? "mid" : "strong";
 }
+
+// --- Úkoly pro třídu ---
+
+/** Štítek se stavem úkolu u žáka. */
+export function statusChip(status) {
+  if (status === "done") return `<span class="chip bg-strong/15 text-strong">Splněno</span>`;
+  if (status === "started") return `<span class="chip bg-mid/15 text-mid">Rozpracováno</span>`;
+  return `<span class="chip bg-surface-2 text-muted">Nezačato</span>`;
+}
+
+/** Termín úkolu: „do 18. 12. 2026“, po termínu červeně (u splněných ne). */
+export function dueText(isoDate, status) {
+  if (!isoDate) return "bez termínu";
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const due = new Date(y, m - 1, d);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const text = `do ${due.toLocaleDateString("cs-CZ")}`;
+  return due < today && status !== "done" ? `<span class="text-weak font-medium">${text} · po termínu</span>` : text;
+}
+
+/** Žák začne úkol (backend mu vytvoří kopii tématu) a přejde na vstupní test nebo studijní plán. */
+export async function startAssignment(api, groupId, assignmentId) {
+  const res = await api(`/api/groups/${groupId}/assignments/${assignmentId}/start`, { method: "POST" });
+  location.href = res.entry_quiz_id ? `/quiz?id=${res.entry_quiz_id}` : `/subject?id=${res.subject_id}`;
+}

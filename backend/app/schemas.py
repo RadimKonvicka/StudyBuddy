@@ -296,8 +296,56 @@ class StudentRow(BaseModel):
     mastery: int | None  # průměr přes všechna otestovaná podtémata žáka
 
 
+class AssignmentIn(BaseModel):
+    subject_id: int
+    note: str = Field(default="", max_length=300)
+    due_date: date | None = None
+
+    @field_validator("note")
+    @classmethod
+    def _strip_note(cls, v: str) -> str:
+        return v.strip()
+
+
+class AssignmentStudent(BaseModel):
+    """Jak je na tom s úkolem jeden žák (pro učitele)."""
+
+    user_id: int
+    display_name: str
+    status: Literal["new", "started", "done"]  # nezačal / rozpracováno / splněno
+    mastery: int | None
+    subject_id: int | None  # kopie tématu žáka
+
+
+class AssignmentOut(BaseModel):
+    id: int
+    group_id: int
+    group_name: str
+    title: str
+    note: str
+    due_date: date | None
+    created_at: datetime
+    teacher_name: str | None
+    subtopic_count: int
+    from_materials: bool
+    # pro žáka: jeho stav; pro učitele None
+    my_status: Literal["new", "started", "done"] | None = None
+    my_mastery: int | None = None
+    my_subject_id: int | None = None
+    # pro učitele: stav všech žáků třídy; pro žáka prázdné
+    students: list[AssignmentStudent] = []
+    done_count: int = 0
+    started_count: int = 0
+
+
+class AssignmentStarted(BaseModel):
+    subject_id: int
+    entry_quiz_id: int | None  # kam žáka poslat: vstupní test, nebo rovnou studijní plán
+
+
 class GroupOut(GroupListItem):
     students: list[StudentRow]  # jen pro učitele, žák dostane prázdný seznam
+    assignments: list[AssignmentOut] = []
 
 
 class StudentDetail(StudentRow):

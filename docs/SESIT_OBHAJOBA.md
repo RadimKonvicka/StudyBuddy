@@ -451,3 +451,48 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Co když dojde kvóta vyhledávání?** Gemini vrátí chybu, aplikace zkusí výklad bez vyhledávání. Natrvalo jde vyhledávání vypnout v `.env`.
 
 **Tahák:** U témat bez podkladů Gemini při psaní výkladu vyhledává na Googlu. Seznam použitých stránek z `grounding_metadata` připojím pod výklad jako odkazy. U podkladů se nevyhledává, aby výklad seděl na zápisky. Když vyhledávání selže, výklad vznikne bez něj.
+
+## 11. Úkoly pro třídu
+
+### Krok 18: Učitel zadá třídě téma jako úkol
+
+**Problém:** učitel ve třídě jen přihlížel – viděl výsledky žáků, ale nemohl jim nic zadat. Každý žák si musel téma založit sám a každý dostal od AI jiná podtémata a jiný test, takže výsledky nešly porovnat.
+
+**Co:** učitel si připraví téma (z názvu nebo ze svých podkladů) a v detailu třídy ho **zadá jako úkol** – s nepovinným termínem a pokyny. Žák úkol vidí v detailu třídy i na přehledu (sekce „Úkoly od učitele“) a tlačítkem **Začít** dostane vlastní kopii tématu. Učitel u každého úkolu vidí, kolik žáků ho začalo a splnilo, a po rozkliknutí stav každého žáka (nezačato / rozpracováno / splněno) se zvládnutím.
+
+**Jak:**
+
+1. Dvě nové tabulky: `assignments` (třída, téma učitele, pokyny, termín, kdo zadal) a `assignment_starts` (žák úkol začal → odkaz na jeho kopii tématu, každý žák jen jednou díky `UniqueConstraint`).
+2. `POST /api/groups/{id}/assignments` – jen učitel (`get_membership(..., teacher=True)`) a jen z **vlastního** tématu (`get_subject` → cizí téma 404). Stejné téma dvakrát → 409.
+3. `POST /api/groups/{id}/assignments/{aid}/start` – jen žák. Funkce `copy_subject` zkopíruje podklady, podtémata a vstupní test (bez odpovědí). Výklady a kartičky se nekopírují. Když už žák kopii má, vrátí se ta stávající.
+4. Stav žáka počítá `_progress` z jeho kopie: žádná kopie = nezačato, všechna podtémata zvládnutá (≥ 80 %) = splněno, jinak rozpracováno.
+5. `GET /api/assignments` – úkoly ze všech tříd, kde je uživatel žák, nesplněné nahoře podle termínu (pro přehled).
+6. Detail třídy (`GET /api/groups/{id}`) vrací i úkoly: učitel se stavem všech žáků, žák jen se svým.
+
+**Proč takhle:**
+
+- **Kopie bez AI** – úkol pro 30 žáků by jinak znamenal 30 volání Gemini. Takhle AI vytvoří plán jednou (učiteli) a kopie je okamžitá a zdarma.
+- **Všichni mají stejná podtémata a stejný vstupní test** – učitel může výsledky porovnat.
+- **Výklad dál na míru** – výklady se nekopírují, AI je napíše každému žákovi podle jeho chyb a úrovně. Tím zůstává hlavní myšlenka aplikace.
+- **Kopie patří žákovi** – zrušení úkolu, smazání třídy ani tématu učitele žákovi nic nesmaže. Když žák kopii smaže, úkol je zase nezačatý (`ON DELETE CASCADE` smaže i záznam o zahájení).
+- **Nové tabulky, žádné nové sloupce** – `create_all` je na Neonu sám přidá, nic se nerozbije.
+- **Bez limitu témat při startu** – kopie nevolá AI a každý úkol jde začít jen jednou, takže se tím nedá nic zneužít.
+
+### Testy (`tests/test_assignments.py` 8 testů, celkem 110 testů prošlo)
+
+- Zadání úkolu: pokyny se oříznou, žáci mají stav „nezačato“, stejné téma podruhé 409.
+- Zadat jde jen vlastní téma (cizí 404), žák nezadává (403), cizí člověk nic nevidí (404).
+- Start: kopie má stejná podtémata a 6 otázek vstupního testu, **AI se nevolá**, druhé kliknutí nic nezdvojí, učitelův test zůstane nevyplněný.
+- Stav: žák s vše správně = splněno, druhý jen začal = rozpracováno, kdo je pozadu, je nahoře.
+- Přehled žáka řadí podle termínu, učitel úkoly ke splnění nemá a začít je nemůže.
+- Smazání kopie → nezačato a jde začít znovu; zrušení úkolu i smazání tématu učitele žákovi kopii nechá.
+
+### Otázky
+
+**Proč se téma kopíruje a žáci nesdílí jedno?** Zvládnutí, odpovědi v testech a kartičky jsou u každého žáka jiné. Sdílené téma by potřebovalo úplně jiný datový model. Kopie používá všechno, co už aplikace umí.
+
+**Kdy je úkol splněný?** Když má žák všechna podtémata zvládnutá aspoň na 80 % – stejná hranice „zvládnuté“, jakou aplikace používá všude jinde.
+
+**Co když učitel téma po zadání upraví (přidá podklady)?** Žáci, kteří už začali, mají svou kopii z doby začátku. Kdo začne později, dostane novější verzi.
+
+**Tahák:** Učitel zadá třídě své téma. Žák klikne na Začít a dostane kopii – podtémata, podklady a vstupní test, bez volání AI. Výklady mu AI napíše podle jeho úrovně. Učitel vidí, kdo úkol začal a kdo má všechna podtémata zvládnutá.
