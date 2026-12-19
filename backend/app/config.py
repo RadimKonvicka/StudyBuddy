@@ -38,9 +38,6 @@ class Settings(BaseSettings):
     ai_web_search: bool = True
 
     cors_origins: str = "http://localhost:4321,http://127.0.0.1:4321"
-    # Kolik proxy serverů je před backendem (Render = 1). Skutečná IP uživatele je v hlavičce
-    # X-Forwarded-For na tolikáté pozici od konce – položky víc vlevo může podvrhnout kdokoli.
-    proxy_hops: int = 1
 
     max_text_chars: int = 200_000
 

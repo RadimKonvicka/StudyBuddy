@@ -197,7 +197,8 @@ import Layout from "../layouts/Layout.astro";
       render();
       // diagnostika: IP, kterou server pouziva pro limity pokusu (ma sedet s tvou skutecnou IP)
       api("/api/admin/ip").then((r) => {
-        document.getElementById("my-ip").textContent = `Tvoje IP podle serveru: ${r.ip}`;
+        document.getElementById("my-ip").textContent =
+          `Tvoje IP podle serveru: ${r.ip} (hlavička X-Forwarded-For: ${r.x_forwarded_for || "žádná"})`;
       }).catch(() => {});
     } catch (err) {
       root.innerHTML = `<p class="text-weak">${esc(err.message)}</p>`;

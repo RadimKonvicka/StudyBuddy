@@ -54,7 +54,7 @@ def _stats(db: Session) -> tuple[dict, dict]:
 def my_ip(request: Request, _: User = Depends(get_admin_user)):
     """Diagnostika: jakou IP server použije pro limity pokusů (má sedět s tvou skutečnou IP).
 
-    Když by se lišila (např. všichni mají stejnou IP proxy), je potřeba upravit PROXY_HOPS.
+    Kdyby se lišila (např. všichni mají stejnou IP proxy), je potřeba upravit `auth._client_key`.
     """
     from .auth import _client_key
 

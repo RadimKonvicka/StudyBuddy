@@ -1,5 +1,6 @@
 """Registrace, přihlášení, obnova zapomenutého hesla a informace o přihlášeném uživateli."""
 import hashlib
+import ipaddress
 import secrets
 import time
 from collections import defaultdict, deque
@@ -45,17 +46,29 @@ FORGOT_MESSAGE = (
 )
 
 
+def _is_public(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:  # nesmysl místo adresy
+        return False
+
+
 def _client_key(request: Request) -> str:
     """IP adresa uživatele pro limity pokusů.
 
-    Na Renderu stojí před serverem proxy, takže `request.client` je adresa proxy. Skutečnou IP
-    proxy připíše na KONEC hlavičky X-Forwarded-For. Položky víc vlevo může poslat kdokoli
-    (podvrhnout), proto bereme tu na pozici `PROXY_HOPS` od konce. Bez hlavičky (lokálně) = přímá IP.
+    Na Renderu stojí před serverem několik proxy, takže `request.client` je adresa proxy. Každá
+    proxy připíše na KONEC hlavičky X-Forwarded-For adresu, odkud jí požadavek přišel: vstupní
+    proxy Renderu skutečnou veřejnou IP uživatele, vnitřní proxy svoje vnitřní adresy (10.x.x.x).
+    Procházíme proto hlavičku odzadu, vnitřní adresy přeskočíme a vezmeme první veřejnou.
+    Položky víc vlevo může poslat kdokoli (podvrhnout) – k těm se nikdy nedostaneme, protože
+    skutečná IP uživatele stojí vždy napravo od nich. Bez hlavičky (lokálně) = přímá IP.
     """
-    hops = get_settings().proxy_hops
     forwarded = [ip.strip() for ip in request.headers.get("x-forwarded-for", "").split(",") if ip.strip()]
-    if hops > 0 and forwarded:
-        return forwarded[-min(hops, len(forwarded))]
+    for ip in reversed(forwarded):
+        if _is_public(ip):
+            return ip
+    if forwarded:  # samé vnitřní adresy (např. testy v místní síti) – vezmeme poslední
+        return forwarded[-1]
     return request.client.host if request.client else "unknown"
 
 
