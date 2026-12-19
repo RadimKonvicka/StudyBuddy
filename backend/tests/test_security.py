@@ -87,3 +87,19 @@ def test_token_bez_vyprseni_se_odmitne(client):
     forever = jwt.encode({"sub": str(uid), "iat": datetime.now(timezone.utc)}, get_settings().secret_key,
                          algorithm=ALGORITHM)
     assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {forever}"}).status_code == 401
+
+
+# --- Spolehlivost: neošetřené chyby a dvojí odeslání ----------------------------------------
+
+def test_neosetrena_chyba_vrati_ceskou_hlasku_s_cors(client, monkeypatch):
+    headers = register(client)
+
+    def boom(*a, **kw):
+        raise RuntimeError("simulovaná chyba databáze")
+
+    monkeypatch.setattr(auth_router, "ai_calls_today", boom)
+    r = client.get("/api/auth/plan", headers={**headers, "Origin": "http://localhost:4321"})
+    assert r.status_code == 500
+    assert "Na serveru se něco pokazilo" in r.json()["detail"]
+    # bez CORS hlavičky by prohlížeč odpověď zahodil a ukázal „nepodařilo se spojit se serverem“
+    assert r.headers["access-control-allow-origin"] == "http://localhost:4321"

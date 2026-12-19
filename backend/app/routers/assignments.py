@@ -10,6 +10,7 @@ zvládnutá, tj. zvládnutí aspoň 80 %).
 """
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..access import get_membership, get_subject
@@ -171,7 +172,14 @@ def start_assignment(
     if start is None:
         start = AssignmentStart(assignment=a, user_id=user.id, subject=copy_subject(db, a.subject, user.id))
         db.add(start)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Souběžný požadavek (dvojklik) už kopii vytvořil – naši zahodíme a vrátíme tu jeho.
+            db.rollback()
+            start = db.scalar(
+                select(AssignmentStart).where(AssignmentStart.assignment_id == a.id, AssignmentStart.user_id == user.id)
+            )
     entry = next((q for q in start.subject.quizzes if q.kind == "entry"), None)
     return AssignmentStarted(
         subject_id=start.subject_id,

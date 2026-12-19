@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import ai
@@ -48,8 +49,15 @@ PHOTOS_PER_CALL = 8  # kolik fotek nejvýš pošleme AI v jednom požadavku
 PHOTO_BATCH_BYTES = 15 * 1024 * 1024  # Gemini přijme v jednom požadavku jen omezené množství dat
 
 
-def _ai_call(fn, *args, **kwargs):
-    """Zavolá funkci z modulu ai a chybu AI převede na HTTP odpověď s českou hláškou."""
+def _ai_call(db: Session, fn, *args, **kwargs):
+    """Zavolá funkci z modulu ai a chybu AI převede na HTTP odpověď s českou hláškou.
+
+    Před voláním AI ukončíme transakci (`db.commit()`): spojení s databází se vrátí do poolu
+    a během čekání na AI (až 110 s) ho můžou používat ostatní požadavky. Jinak by třída žáků,
+    kteří naráz kliknou „Vytvořit výklad“, vyčerpala všech 15 spojení a ostatním by web padal.
+    Načtené objekty zůstanou použitelné (`expire_on_commit=False` v database.py).
+    """
+    db.commit()
     try:
         return fn(*args, **kwargs)
     except ai.AIError as err:
@@ -158,7 +166,7 @@ def create_subject(body: SubjectIn, user: User = Depends(get_current_user), db: 
     # nejdřív limit témat – když je plný, nespotřebuje se zbytečně volání AI
     check_subject_limit(db, user)
     check_ai_limit(db, user)
-    plan =_ai_call(ai.generate_plan, body.title, body.level, entry_quiz=not body.skip_entry)
+    plan = _ai_call(db, ai.generate_plan, body.title, body.level, entry_quiz=not body.skip_entry)
     return subject_out(_save_subject(db, user, body.title, body.level, plan))
 
 
@@ -175,7 +183,7 @@ def _photo_batches(photos: list[tuple[str, bytes, str]]):
         yield batch
 
 
-def _read_files(files: list[UploadFile], user: User) -> list[tuple[str, str]]:
+def _read_files(db: Session, files: list[UploadFile], user: User) -> list[tuple[str, str]]:
     """Přečte nahrané soubory → seznam (název, text). Společné pro nové téma i přidání podkladů.
 
     Text z dokumentů přečte Python, text z fotek a naskenovaných PDF přepíše AI (`ai.read_photos`). Tarif Základ má limit počtu
@@ -220,7 +228,7 @@ def _read_files(files: list[UploadFile], user: User) -> list[tuple[str, str]]:
     if photos:
         texts = []
         for batch in _photo_batches(photos):
-            texts += _ai_call(ai.read_photos, batch)
+            texts += _ai_call(db, ai.read_photos, batch)
         texts = iter(texts)
         materials = [(name, text if text is not None else next(texts)) for name, text in materials]
         materials = [(name, text) for name, text in materials if text]  # fotky bez textu vynecháme
@@ -248,7 +256,7 @@ def create_subject_from_files(
     check_subject_limit(db, user)
     check_ai_limit(db, user)
     title, level = title.strip()[:120], level.strip()[:300]
-    materials, _ = fit_materials(_read_files(files, user), get_settings().max_text_chars)
+    materials, _ = fit_materials(_read_files(db, files, user), get_settings().max_text_chars)
     if len(title) < 2:
         if photo_type(materials[0][0]):
             title = "Moje podklady z fotek"
@@ -256,6 +264,7 @@ def create_subject_from_files(
             title = Path(materials[0][0]).stem.replace("_", " ").strip()[:120] or "Moje podklady"
 
     plan = _ai_call(
+        db,
         ai.generate_plan, title, level, material=format_materials(materials), entry_quiz=not skip_entry
     )
     return subject_out(_save_subject(db, user, title, level, plan, materials))
@@ -279,9 +288,10 @@ def add_materials(
     room = get_settings().max_text_chars - used
     if room < MIN_CHARS:
         raise HTTPException(422, "Téma už má maximum podkladů. Na další učivo si založ nové téma.")
-    materials, _ = fit_materials(_read_files(files, user), room)
+    materials, _ = fit_materials(_read_files(db, files, user), room)
 
     plan = _ai_call(
+        db,
         ai.extend_plan,
         subject.title,
         subject.level,
@@ -346,6 +356,7 @@ def ask_about_lesson(
     check_ai_limit(db, user)
     subject = subtopic.subject
     answer = _ai_call(
+        db,
         ai.answer_question,
         subject.title,
         subtopic.name,
@@ -374,6 +385,7 @@ def create_lesson(subtopic_id: int, user: User = Depends(get_current_user), db: 
     check_ai_limit(db, user)
     subject = subtopic.subject
     lesson = _ai_call(
+        db,
         ai.generate_lesson,
         subject.title,
         subject.level,
@@ -383,13 +395,19 @@ def create_lesson(subtopic_id: int, user: User = Depends(get_current_user), db: 
         _mistakes(db, subtopic),
         material=subject.material_text,
     )
+    # Během čekání na AI mohl výklad vzniknout v jiném okně – načteme aktuální stav z databáze.
+    db.expire(subtopic, ["lesson", "flashcards"])
     # Nový výklad nahradí starý a kartičky se vytvoří nové (staré by se tématicky opakovaly).
     if subtopic.lesson:
         subtopic.lesson.content = lesson.content
     else:
         subtopic.lesson = Lesson(content=lesson.content)
     subtopic.flashcards = [Flashcard(front=c.front, back=c.back) for c in lesson.flashcards]
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # dva první výklady téhož podtématu přesně ve stejnou chvíli
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Výklad se právě vytvořil v jiném okně. Obnov stránku.")
     return _lesson_out(subtopic)
 
 
@@ -403,6 +421,7 @@ def create_practice_quiz(
     subject = subtopic.subject
     previous = list(db.scalars(select(Question.text).where(Question.subtopic_id == subtopic.id)))
     questions = _ai_call(
+        db,
         ai.generate_quiz,
         subject.title,
         subject.level,

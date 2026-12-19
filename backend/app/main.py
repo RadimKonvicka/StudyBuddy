@@ -3,6 +3,8 @@
 Spuštění (ze složky backend):  uvicorn app.main:app --reload
 Dokumentace API:               http://localhost:8000/docs
 """
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,10 +17,30 @@ from .routers import admin, assignments, auth, groups, quizzes, review, stats, s
 
 settings = get_settings()
 
+# Logy s časem a úrovní (na Renderu je uvidíš v záložce Logs). INFO = i běžné zprávy aplikace.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("studybuddy")
+
 # Vytvoří chybějící tabulky (pro maturitní projekt stačí; při změně schématu smaž lokální DB).
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="StudyBuddy API", version="2.0.0")
+
+
+# Pořadí middleware: přidaný DŘÍV je VNITŘNÍ. Chytač chyb je proto přidaný před CORS, aby i odpověď
+# s chybou 500 dostala CORS hlavičku. Bez ní by ji prohlížeč zahodil a uživatel by viděl zavádějící
+# „Nepodařilo se spojit se serverem“ místo skutečné hlášky.
+@app.middleware("http")
+async def catch_errors(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except Exception:
+        log.exception("Neošetřená chyba: %s %s", request.method, request.url.path)  # celý výpis do logu
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Na serveru se něco pokazilo. Zkus to prosím znovu za chvíli."},
+        )
+
 
 app.add_middleware(
     CORSMiddleware,

@@ -7,6 +7,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..access import get_member, get_membership
@@ -123,7 +124,11 @@ def join_group(body: JoinIn, user: User = Depends(get_current_user), db: Session
         raise HTTPException(status.HTTP_409_CONFLICT, "V této třídě už jsi.")
     me = GroupMember(user_id=user.id, role="student")
     group.members.append(me)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # dvojklik: druhý požadavek narazí na unikátní (třída, uživatel)
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "V této třídě už jsi.")
     return _group_out(db, group, me)
 
 

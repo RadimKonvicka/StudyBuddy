@@ -275,3 +275,15 @@ def test_validation_and_missing_api_key(client, auth_headers):
     # conftest nastavuje prázdný GEMINI_API_KEY → srozumitelná chyba místo pádu serveru
     r = client.post("/api/subjects", json={"title": "Fotosyntéza"}, headers=auth_headers)
     assert r.status_code == 503 and "GEMINI_API_KEY" in r.json()["detail"]
+
+
+def test_dvoji_odeslani_testu_pripise_xp_jen_jednou(client, auth_headers, fake_ai):
+    subject = _create(client, auth_headers)
+    quiz = client.get(f"/api/quizzes/{subject['entry_quiz_id']}", headers=auth_headers).json()
+    answers = _answers(quiz, good={"Podtéma 0", "Podtéma 1", "Podtéma 2"})
+    first = client.post(f"/api/quizzes/{quiz['id']}/submit", json={"answers": answers}, headers=auth_headers)
+    assert first.status_code == 200
+    xp = client.get("/api/auth/me", headers=auth_headers).json()["xp"]
+    second = client.post(f"/api/quizzes/{quiz['id']}/submit", json={"answers": answers}, headers=auth_headers)
+    assert second.status_code == 409
+    assert client.get("/api/auth/me", headers=auth_headers).json()["xp"] == xp

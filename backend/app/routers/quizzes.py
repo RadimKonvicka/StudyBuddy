@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..access import get_quiz
@@ -88,14 +89,22 @@ def submit_quiz(
     quiz_id: int, body: SubmitIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
     quiz = get_quiz(db, quiz_id, user)
-    if quiz.completed_at is not None:
+    # Podmíněný UPDATE: zapíše čas odevzdání, jen když test ještě odevzdaný není. Dva souběžné
+    # požadavky (dvojklik, dvě záložky) tak projdou jen jednou – druhý najde 0 řádků a dostane 409.
+    # Prostá kontrola `if quiz.completed_at` by oba pustila dál a XP by se připsalo dvakrát.
+    claimed = db.execute(
+        update(Quiz)
+        .where(Quiz.id == quiz.id, Quiz.completed_at.is_(None))
+        .values(completed_at=datetime.now(timezone.utc))
+    ).rowcount
+    if not claimed:
+        db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Tento test už je odevzdaný.")
 
     for q in quiz.questions:
         chosen = body.answers.get(q.id)
         q.chosen = chosen if chosen is not None and 0 <= chosen < len(q.options) else None
     quiz.score = sum(q.chosen == q.correct for q in quiz.questions)
-    quiz.completed_at = datetime.now(timezone.utc)
 
     # Zvládnutí každého podtématu přepočítáme podle odpovědí v tomto testu.
     counts = {}  # podtéma -> [správně, celkem]
