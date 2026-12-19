@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from . import models  # noqa: F401  – registrace tabulek před create_all
 from .config import get_settings
-from .database import Base, engine
+from .database import Base, engine, ensure_indexes
 from .routers import admin, assignments, auth, groups, quizzes, review, stats, subjects
 
 settings = get_settings()
@@ -23,6 +23,7 @@ log = logging.getLogger("studybuddy")
 
 # Vytvoří chybějící tabulky (pro maturitní projekt stačí; při změně schématu smaž lokální DB).
 Base.metadata.create_all(bind=engine)
+ensure_indexes()
 
 # Interaktivní dokumentace (/docs) jen při vývoji – na veřejném serveru by útočníkovi ukazovala
 # mapu všech endpointů a parametrů.

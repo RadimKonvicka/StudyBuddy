@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .. import ai
 from ..config import get_settings
@@ -127,7 +127,19 @@ def _level(subtopic: Subtopic) -> str | None:
 
 @router.get("/api/subjects", response_model=list[SubjectListItem])
 def list_subjects(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    subjects = db.scalars(select(Subject).where(Subject.user_id == user.id).order_by(Subject.id.desc()))
+    # selectinload = podtémata, testy a podklady všech témat načte pár dotazy najednou, ne zvlášť
+    # pro každé téma. U podkladů stačí ID (jen kvůli „má podklady?“) – ne celý text, který má
+    # až 200 000 znaků na téma.
+    subjects = db.scalars(
+        select(Subject)
+        .where(Subject.user_id == user.id)
+        .order_by(Subject.id.desc())
+        .options(
+            selectinload(Subject.subtopics),
+            selectinload(Subject.quizzes),
+            selectinload(Subject.materials).load_only(Material.id, Material.subject_id),
+        )
+    )
     return [SubjectListItem(**_summary(s)) for s in subjects]
 
 

@@ -8,7 +8,7 @@ import secrets
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..access import get_member, get_membership
 from ..database import get_db
@@ -87,11 +87,19 @@ def _student_row(member: GroupMember, subjects: list[Subject]) -> dict:
 def _group_out(db: Session, group: Group, me: GroupMember) -> GroupOut:
     students = []
     if me.role == "teacher":
-        students = [
-            StudentRow(**_student_row(m, _subjects_of(db, m.user_id)))
-            for m in group.members
-            if m.role == "student"
-        ]
+        members = [m for m in group.members if m.role == "student"]
+        # Témata všech žáků jedním dotazem (+ podtémata a testy dalšími dvěma), ne zvlášť pro každého
+        # žáka – u třídy s 30 žáky by to jinak byly stovky dotazů na každé otevření stránky.
+        by_user: dict[int, list[Subject]] = {m.user_id: [] for m in members}
+        rows = db.scalars(
+            select(Subject)
+            .where(Subject.user_id.in_(by_user))
+            .order_by(Subject.id.desc())
+            .options(selectinload(Subject.subtopics), selectinload(Subject.quizzes))
+        )
+        for subject in rows:
+            by_user[subject.user_id].append(subject)
+        students = [StudentRow(**_student_row(m, by_user[m.user_id])) for m in members]
     return GroupOut(**_list_item(group, me), students=students, assignments=group_assignments(db, group, me))
 
 

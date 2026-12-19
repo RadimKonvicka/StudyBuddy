@@ -2,7 +2,7 @@
 
 Lokálně SQLite (soubor studybuddy.db), v produkci PostgreSQL – stačí změnit DATABASE_URL.
 """
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import get_settings
@@ -30,6 +30,27 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 
 class Base(DeclarativeBase):
     pass
+
+
+# Indexy pro časté dotazy. `create_all` přidá index jen při vytvoření NOVÉ tabulky – k existující
+# tabulce na Neonu ho nepřidá. Proto je zakládáme zvlášť příkazem IF NOT EXISTS (funguje v SQLite
+# i PostgreSQL a při dalším startu nic neudělá). Index = „rejstřík“: databáze najde řádky podle
+# sloupce bez procházení celé tabulky (a rychleji maže kaskádou při smazání tématu).
+INDEXES = {
+    "ix_questions_subtopic_id": "questions (subtopic_id)",
+    "ix_quizzes_subtopic_id": "quizzes (subtopic_id)",
+    "ix_assignment_starts_subject_id": "assignment_starts (subject_id)",
+    "ix_assignments_created_by_id": "assignments (created_by_id)",
+    "ix_unlimited_access_granted_by_id": "unlimited_access (granted_by_id)",
+    "ix_ai_calls_user_created": "ai_calls (user_id, created_at)",  # limit AI na uživatele
+    "ix_ai_calls_created_at": "ai_calls (created_at)",  # celoaplikační limit a úklid
+}
+
+
+def ensure_indexes(bind=None) -> None:
+    with (bind or engine).begin() as conn:
+        for name, target in INDEXES.items():
+            conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {target}"))
 
 
 def get_db():

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
 from ..deps import LAST_SEEN, get_admin_user
@@ -63,7 +63,7 @@ def my_ip(request: Request, _: User = Depends(get_admin_user)):
 
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(_: User = Depends(get_admin_user), db: Session = Depends(get_db)):
-    users = db.scalars(select(User).order_by(User.id))
+    users = db.scalars(select(User).order_by(User.id).options(selectinload(User.unlimited_access)))
     subjects, calls = _stats(db)
     return [_user_out(u, subjects, calls) for u in users]
 

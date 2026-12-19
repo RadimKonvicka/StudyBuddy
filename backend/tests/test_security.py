@@ -120,3 +120,18 @@ def test_chyba_nastaveni_ai_v_produkci_neprozradi_server(monkeypatch):
     err = ai._setup_error("AI není nastavená.", "Doplň GEMINI_API_KEY do backend/.env.")
     assert "GEMINI_API_KEY" not in err.message and ".env" not in err.message
     assert "správci" in err.message
+
+
+# --- Výkon: indexy --------------------------------------------------------------------------
+
+def test_indexy_se_zalozi_i_v_existujici_databazi():
+    from sqlalchemy import create_engine, inspect
+
+    from app.database import INDEXES, Base, ensure_indexes
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)  # „existující“ databáze bez nových indexů
+    ensure_indexes(engine)
+    ensure_indexes(engine)  # druhé spuštění (restart serveru) nesmí spadnout
+    names = {i["name"] for t in inspect(engine).get_table_names() for i in inspect(engine).get_indexes(t)}
+    assert set(INDEXES) <= names
