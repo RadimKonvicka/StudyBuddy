@@ -9,6 +9,7 @@ services:
     plan: free
     region: frankfurt
     rootDir: backend
+    autoDeployTrigger: checksPass # nasadit až po zelených testech v GitHub Actions
     buildCommand: pip install -r requirements.txt
     # Skutečnou IP uživatele (kvůli limitům pokusů) čte backend sám z X-Forwarded-For – jen poslední
     # položku, kterou připsala proxy Renderu (viz _client_key v routers/auth.py). Uvicornu s
@@ -34,6 +35,7 @@ services:
     name: studybuddy-maturita
     runtime: static
     rootDir: frontend
+    autoDeployTrigger: checksPass
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
     # Bezpečnostní hlavičky pro všechny stránky webu:

@@ -1,19 +1,23 @@
-fastapi>=0.115
-uvicorn[standard]>=0.32
-python-multipart>=0.0.18
-pydantic>=2.12
-pydantic-settings>=2.6
-email-validator>=2.2
-sqlalchemy>=2.0.36
-psycopg[binary]>=3.2.10
-argon2-cffi>=23.1
-PyJWT>=2.10
-google-genai>=1.20
-pypdf>=5.1
-python-docx>=1.1
-python-pptx>=1.0
-python-dotenv>=1.0
-httpx>=0.28  # odesílání e-mailů přes Brevo API
+# Přesné verze knihoven (==). Render instaluje při každém nasazení – s „>=“ by si mohl stáhnout
+# novou verzi, která aplikaci rozbije, i když se v kódu nic nezměnilo. Verze ověřují testy
+# v GitHub Actions na stejném Pythonu jako Render (3.13). Aktualizace: zvýšit verzi, pushnout,
+# počkat na zelené testy.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.34
+pydantic==2.14.4
+pydantic-settings==2.16.3
+email-validator==2.4.0
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.9
+argon2-cffi==25.1.0
+PyJWT==2.15.1
+google-genai==3.6.1
+pypdf==7.1.1
+python-docx==1.2.0
+python-pptx==1.0.2
+python-dotenv==1.2.4
+httpx==0.28.1  # odesílání e-mailů přes Brevo API
 
 # Testy
-pytest>=8.3
+pytest==9.2.0
