@@ -11,9 +11,14 @@ from tests.test_learning import fake_ai  # noqa: F401  (fixture se použije podl
 
 @pytest.fixture
 def admin(client, monkeypatch):
-    """Zaregistruje admina (jeho e-mail je v ADMIN_EMAILS) a vrátí hlavičku s jeho tokenem."""
+    """Zaregistruje admina a vrátí hlavičku s jeho tokenem.
+
+    Pořadí jako v reálu: nejdřív registrace, pak přidání e-mailu do ADMIN_EMAILS
+    (registrovat e-mail, který už v seznamu je, nejde – viz test_security.py).
+    """
+    headers = register(client, email="boss@example.com", name="Boss")
     monkeypatch.setattr(get_settings(), "admin_emails", "Boss@Example.com")
-    return register(client, email="boss@example.com", name="Boss")
+    return headers
 
 
 def _new_subject(client, headers, title="Fotosyntéza"):

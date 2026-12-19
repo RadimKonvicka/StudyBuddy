@@ -101,15 +101,4 @@ def test_register_limit(client):
         json={"email": "user5@example.com", "password": "tajneheslo1", "display_name": "User 5"},
     )
     assert r.status_code == 429
-    assert "moc účtů" in r.json()["detail"]
-
-
-def test_failed_register_not_counted(client):
-    register(client, email="ana@example.com")
-    for _ in range(6):  # opakovaný pokus o stejný e-mail (409) se do limitu nepočítá
-        r = client.post(
-            "/api/auth/register",
-            json={"email": "ana@example.com", "password": "tajneheslo1", "display_name": "Ana"},
-        )
-        assert r.status_code == 409
-    register(client, email="bob@example.com", name="Bob")
+    assert "moc pokusů o registraci" in r.json()["detail"]

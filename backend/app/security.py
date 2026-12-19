@@ -45,10 +45,18 @@ def create_access_token(user_id: int) -> str:
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 
 
-def decode_access_token(token: str) -> int | None:
-    """Vrátí ID uživatele, nebo None pokud je token neplatný či prošlý."""
+def decode_access_token(token: str) -> tuple[int, datetime] | None:
+    """Vrátí (ID uživatele, čas vydání tokenu), nebo None, když je token neplatný či prošlý.
+
+    `require` = token bez ID, času vydání nebo vypršení se odmítne (nejde podstrčit „věčný“ token).
+    """
     try:
-        payload = jwt.decode(token, get_settings().secret_key, algorithms=[ALGORITHM])
-        return int(payload["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError):
+        payload = jwt.decode(
+            token,
+            get_settings().secret_key,
+            algorithms=[ALGORITHM],
+            options={"require": ["sub", "iat", "exp"]},
+        )
+        return int(payload["sub"]), datetime.fromtimestamp(payload["iat"], timezone.utc)
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
         return None

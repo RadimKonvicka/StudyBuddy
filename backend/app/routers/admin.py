@@ -6,7 +6,7 @@ jen nastavením serveru. Všechny endpointy tu mají závislost `get_admin_user`
 import time
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,17 @@ def _stats(db: Session) -> tuple[dict, dict]:
     subjects = _counts(db, Subject.user_id)
     calls = _counts(db, AiCall.user_id, [AiCall.created_at >= utcnow() - timedelta(days=1)])
     return subjects, calls
+
+
+@router.get("/ip")
+def my_ip(request: Request, _: User = Depends(get_admin_user)):
+    """Diagnostika: jakou IP server použije pro limity pokusů (má sedět s tvou skutečnou IP).
+
+    Když by se lišila (např. všichni mají stejnou IP proxy), je potřeba upravit PROXY_HOPS.
+    """
+    from .auth import _client_key
+
+    return {"ip": _client_key(request), "x_forwarded_for": request.headers.get("x-forwarded-for", "")}
 
 
 @router.get("/users", response_model=list[AdminUserOut])

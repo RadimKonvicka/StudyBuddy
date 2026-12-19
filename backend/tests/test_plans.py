@@ -59,8 +59,8 @@ def test_dosla_kvota_vyhledavani_vyklad_bez_nej(fake_gemini):
 
 def _premium(client, monkeypatch, headers):
     """Admin dá uživateli Premium (neomezený přístup)."""
-    monkeypatch.setattr(get_settings(), "admin_emails", "boss@example.com")
     admin = register(client, email="boss@example.com", name="Boss")
+    monkeypatch.setattr(get_settings(), "admin_emails", "boss@example.com")
     me = client.get("/api/auth/me", headers=headers).json()
     r = client.put(f"/api/admin/users/{me['id']}/unlimited", json={"unlimited": True}, headers=admin)
     assert r.status_code == 200

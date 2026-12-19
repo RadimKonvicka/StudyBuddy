@@ -270,8 +270,9 @@ def test_fotka_bez_textu(client, auth_headers, fake_ai, fake_photos):
 
 @pytest.fixture
 def admin(client, monkeypatch):
+    headers = register(client, email="boss@example.com", name="Boss")
     monkeypatch.setattr(get_settings(), "admin_emails", "boss@example.com")
-    return register(client, email="boss@example.com", name="Boss")
+    return headers
 
 
 def test_neomezeny_pristup_bez_limitu_nahravani(client, admin, auth_headers, fake_ai, fake_photos, monkeypatch):

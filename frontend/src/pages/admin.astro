@@ -10,6 +10,7 @@ import Layout from "../layouts/Layout.astro";
   </p>
 
   <div id="summary" class="flex flex-wrap gap-3 mt-5"></div>
+  <p id="my-ip" class="text-xs text-muted mt-2"></p>
 
   <form id="grant-form" class="card p-5 mt-4 space-y-3 max-w-xl" novalidate hidden>
     <h2 class="font-semibold">Dát Premium (bez limitů)</h2>
@@ -194,6 +195,10 @@ import Layout from "../layouts/Layout.astro";
       users = await api("/api/admin/users");
       grantForm.hidden = false;
       render();
+      // diagnostika: IP, kterou server pouziva pro limity pokusu (ma sedet s tvou skutecnou IP)
+      api("/api/admin/ip").then((r) => {
+        document.getElementById("my-ip").textContent = `Tvoje IP podle serveru: ${r.ip}`;
+      }).catch(() => {});
     } catch (err) {
       root.innerHTML = `<p class="text-weak">${esc(err.message)}</p>`;
     }

@@ -2,6 +2,7 @@
 
 Žádný tajný údaj (API klíč, heslo k DB, SECRET_KEY) není v kódu – vše přichází z .env.
 """
+import os
 from functools import lru_cache
 
 from pydantic import model_validator
@@ -11,7 +12,13 @@ DEV_SECRET = "zmen-me-na-dlouhy-nahodny-retezec"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Testy (ENVIRONMENT=test nastavuje conftest.py) soubor .env nečtou – musí dopadnout stejně
+    # na každém počítači i v GitHub Actions, ať má vývojář v .env cokoli.
+    model_config = SettingsConfigDict(
+        env_file=None if os.environ.get("ENVIRONMENT") == "test" else ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     environment: str = "development"
     database_url: str = "sqlite:///./studybuddy.db"
@@ -31,6 +38,9 @@ class Settings(BaseSettings):
     ai_web_search: bool = True
 
     cors_origins: str = "http://localhost:4321,http://127.0.0.1:4321"
+    # Kolik proxy serverů je před backendem (Render = 1). Skutečná IP uživatele je v hlavičce
+    # X-Forwarded-For na tolikáté pozici od konce – položky víc vlevo může podvrhnout kdokoli.
+    proxy_hops: int = 1
 
     max_text_chars: int = 200_000
 

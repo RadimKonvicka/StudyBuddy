@@ -372,3 +372,17 @@ class PasswordReset(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TokenReset(Base):
+    """Od kdy platí přihlášení uživatele. Tokeny (JWT) vydané dřív server odmítne.
+
+    JWT si server nepamatuje, takže ho nejde „smazat“. Po změně hesla proto uložíme čas
+    `valid_after` a `deps.get_current_user` odmítne každý token se starším časem vydání (`iat`).
+    Nová tabulka (ne nový sloupec v `users`), aby ji `create_all` přidal i do existující DB.
+    """
+
+    __tablename__ = "token_resets"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    valid_after: Mapped[datetime] = mapped_column(DateTime(timezone=True))

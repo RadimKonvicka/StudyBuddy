@@ -10,8 +10,10 @@ services:
     region: frankfurt
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    # --proxy-headers: za proxy Renderu bereme skutečnou IP uživatele (kvůli limitu pokusů o přihlášení)
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips "*"
+    # Skutečnou IP uživatele (kvůli limitům pokusů) čte backend sám z X-Forwarded-For – jen poslední
+    # položku, kterou připsala proxy Renderu (viz _client_key v routers/auth.py). Uvicornu s
+    # --forwarded-allow-ips "*" jsme ji nenechali, protože ten bere první položku a tu jde podvrhnout.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION

@@ -13,20 +13,24 @@ from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user
 from ..mailer import MailError, send_email
-from ..models import PasswordReset, User, utcnow
+from ..models import PasswordReset, TokenReset, User, utcnow
 from ..limits import ai_calls_today, asked_today, quiz_questions
 from ..schemas import ForgotIn, LoginIn, MessageOut, PlanOut, RegisterIn, ResetIn, TokenOut, UserOut
 from ..security import DUMMY_HASH, create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["Přihlášení"])
 
-# Jednoduchá ochrana proti hádání hesel: max. 8 neúspěšných pokusů za 10 minut z jedné IP.
+# Ochrana proti hádání hesel: max. 8 neúspěšných pokusů za 10 minut z jedné IP a zároveň
+# max. 8 na jeden e-mail (ze všech IP dohromady). Úspěšné přihlášení vynuluje jen čítač svého
+# e-mailu – jinak by útočník mohl střídat pokusy na cizí heslo s přihlášením do vlastního účtu.
 # (Drží se v paměti procesu – pro maturitní projekt s jedním serverem to stačí.)
-_FAILED: dict[str, deque] = defaultdict(deque)
+_FAILED: dict[str, deque] = defaultdict(deque)  # klíč = IP
+_FAILED_EMAIL: dict[str, deque] = defaultdict(deque)  # klíč = e-mail
 MAX_FAILS, WINDOW_S = 8, 600
 
 # Doplňková ochrana proti hromadnému zakládání účtů (kdo by obcházel limity AI na uživatele tím,
-# že si založí další účet): max. 5 úspěšných registrací za hodinu z jedné IP. Také jen v paměti –
+# že si založí další účet): max. 5 pokusů o registraci za hodinu z jedné IP. Počítají se i
+# neúspěšné, aby nešlo neomezeně zkoušet, které e-maily už mají účet. Také jen v paměti –
 # restart serveru ji vynuluje, a proto je to jen doplněk k limitům AI v limits.py.
 _REGISTERED: dict[str, deque] = defaultdict(deque)
 MAX_REGISTRATIONS, REGISTER_WINDOW_S = 5, 3600
@@ -42,6 +46,16 @@ FORGOT_MESSAGE = (
 
 
 def _client_key(request: Request) -> str:
+    """IP adresa uživatele pro limity pokusů.
+
+    Na Renderu stojí před serverem proxy, takže `request.client` je adresa proxy. Skutečnou IP
+    proxy připíše na KONEC hlavičky X-Forwarded-For. Položky víc vlevo může poslat kdokoli
+    (podvrhnout), proto bereme tu na pozici `PROXY_HOPS` od konce. Bez hlavičky (lokálně) = přímá IP.
+    """
+    hops = get_settings().proxy_hops
+    forwarded = [ip.strip() for ip in request.headers.get("x-forwarded-for", "").split(",") if ip.strip()]
+    if hops > 0 and forwarded:
+        return forwarded[-min(hops, len(forwarded))]
     return request.client.host if request.client else "unknown"
 
 
@@ -62,29 +76,37 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     key = _client_key(request)
     _check_rate_limit(
         _REGISTERED, key, MAX_REGISTRATIONS, REGISTER_WINDOW_S,
-        "Z tohoto připojení vzniklo v poslední hodině moc účtů. Zkus to prosím později.",
+        "Z tohoto připojení bylo v poslední hodině moc pokusů o registraci. Zkus to prosím později.",
     )
+    _REGISTERED[key].append(time.monotonic())  # počítá se každý pokus, i neúspěšný
     email = body.email.lower()
+    # E-mail se při registraci neověřuje, takže kdo by zaregistroval adresu z ADMIN_EMAILS, stal by
+    # se adminem. Admin se proto vždy nejdřív zaregistruje a teprve potom se přidá do ADMIN_EMAILS.
+    if email in get_settings().admin_set:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Tento e-mail je vyhrazený. Použij jiný.")
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status.HTTP_409_CONFLICT, "Účet s tímto e-mailem už existuje.")
     user = User(email=email, password_hash=hash_password(body.password), display_name=body.display_name)
     db.add(user)
     db.commit()
-    _REGISTERED[key].append(time.monotonic())  # počítáme jen registrace, které opravdu vytvořily účet
     return TokenOut(access_token=create_access_token(user.id), user=UserOut.model_validate(user))
 
 
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
-    key = _client_key(request)
-    _check_rate_limit(_FAILED, key, MAX_FAILS, WINDOW_S, "Příliš mnoho pokusů. Zkus to za pár minut.")
-    user = db.scalar(select(User).where(User.email == body.email.lower()))
+    key, email = _client_key(request), body.email.lower()
+    message = "Příliš mnoho pokusů. Zkus to za pár minut."
+    _check_rate_limit(_FAILED, key, MAX_FAILS, WINDOW_S, message)
+    _check_rate_limit(_FAILED_EMAIL, email, MAX_FAILS, WINDOW_S, message)
+    user = db.scalar(select(User).where(User.email == email))
     # Ověřujeme i při neexistujícím e-mailu (proti dummy hashi), aby čas odpovědi nic neprozradil.
     ok = verify_password(body.password, user.password_hash if user else DUMMY_HASH)
     if not user or not ok:
-        _FAILED[key].append(time.monotonic())
+        now = time.monotonic()
+        _FAILED[key].append(now)
+        _FAILED_EMAIL[email].append(now)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Nesprávný e-mail nebo heslo.")
-    _FAILED.pop(key, None)
+    _FAILED_EMAIL.pop(email, None)  # čítač IP zůstává – vyprší sám po 10 minutách
     return TokenOut(access_token=create_access_token(user.id), user=UserOut.model_validate(user))
 
 
@@ -152,6 +174,9 @@ def reset_password(body: ResetIn, db: Session = Depends(get_db)):
     user.password_hash = hash_password(body.password)
     # odkaz jde použít jen jednou – smažeme ho (i všechny ostatní tohoto uživatele)
     db.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
+    # Všechna dosavadní přihlášení přestanou platit (i ukradený token). JWT má čas vydání
+    # v celých sekundách, proto čas zaokrouhlíme dolů – nový token z této odpovědi projde.
+    db.merge(TokenReset(user_id=user.id, valid_after=utcnow().replace(microsecond=0)))
     db.commit()
     return TokenOut(access_token=create_access_token(user.id), user=UserOut.model_validate(user))
 
