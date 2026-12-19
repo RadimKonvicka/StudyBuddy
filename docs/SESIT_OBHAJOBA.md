@@ -328,7 +328,7 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 
 **Bez nastaveného e-mailu** (vývoj na vlastním počítači) se e-mail neposílá a odkaz se vypíše do terminálu, kde běží backend.
 
-**Slabina, kterou je dobré přiznat:** po změně hesla zůstávají platné staré přihlašovací tokeny (JWT) až do vypršení (7 dní), protože JWT je bezstavový. Řešení by byl sloupec „heslo změněno v“ a kontrola v `get_current_user` – kvůli chybějícím migracím jsem to nedělal.
+**Původní slabina (vyřešená v kroku 25):** po změně hesla zůstávala platná stará přihlášení (JWT) až do vypršení (7 dní). Teď je server po resetu hesla odmítne – viz tabulka `token_resets`.
 
 ### Testy (`tests/test_password_reset.py` 4 testy, `test_admin.py` +1, celkem 76 testů prošlo)
 
@@ -700,3 +700,98 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 **Jak se uživatel dostane k Premium?** Teď ho ručně dává admin (učitelé, testeři). Placení přes platební bránu by bylo další rozšíření – kód je na to připravený, Premium je jen jeden příznak u uživatele.
 
 **Tahák:** Chyba nebyla v našem limitu, ale ve společné bezplatné kvótě Gemini. Aplikace teď denní kvótu pozná, přeskočí na další model a výklad udělá i bez vyhledávání. Tarif Základ omezuje jen drahé věci (podklady, délku testů, chat), Premium nemá omezení a v databázi je to stávající „neomezený přístup“.
+
+## 16. Zabezpečení a spolehlivý provoz
+
+**Proč:** funkce byly hotové, tak jsem nechal celý kód projít třemi „auditory“ najednou (zabezpečení backendu, zabezpečení webu, provoz). Dobrá zpráva: nikdo se nedostane k cizím datům, na webu není XSS, hesla jsou v Argon2. Slabiny byly v obcházení limitů, nahrávání souborů a provozu. Opravil jsem je v sedmi balíčcích.
+
+### Krok 25: Přihlášení a účty (`routers/auth.py`, `deps.py`, `security.py`)
+
+| Problém | Jak by ho útočník zneužil | Oprava |
+| --- | --- | --- |
+| Server věřil IP z hlavičky `X-Forwarded-For` celé | Pošle pokaždé jinou vymyšlenou IP a obejde limit pokusů o heslo, registrací i e-mailů | Bereme jen **poslední** IP v hlavičce – tu připíše proxy Renderu a podvrhnout ji nejde (`_client_key`, `PROXY_HOPS`) |
+| Úspěšné přihlášení vynulovalo čítač chyb celé IP | 7× zkusí cizí heslo → přihlásí se do svého účtu → znovu 7× … donekonečna | Čítač zvlášť na IP a zvlášť na e-mail; úspěch maže jen čítač svého e-mailu |
+| Admin = e-mail v `ADMIN_EMAILS`, ale e-mail se při registraci neověřuje | Zaregistruje adresu ze seznamu, která ještě nemá účet, a je adminem | Registrace e-mailu ze seznamu se odmítne; admin se nejdřív zaregistruje, pak se přidá do seznamu |
+| Po změně hesla platila stará přihlášení 7 dní | Ukradený token funguje dál i po resetu hesla | Nová tabulka `token_resets` s časem; token vydaný dřív server odmítne |
+| Limit registrací počítal jen úspěšné | Neomezeně zkouší, které e-maily mají účet (hláška „účet už existuje“) | Počítá se každý pokus |
+
+Navíc `jwt.decode` vyžaduje v tokenu `sub`, `iat` a `exp` – nejde podstrčit token bez vypršení.
+
+**Proč nová tabulka a ne sloupec u uživatele?** Na Neonu nemáme migrace a `create_all` sloupce do existující tabulky nepřidá – nová tabulka se ale vytvoří sama.
+
+**Ověření online:** na stránce `/admin` je řádek „Tvoje IP podle serveru“. Musí sedět s tvou skutečnou IP (např. podle whatismyip.com).
+
+### Krok 26: Spolehlivost serveru (`subjects.py`, `main.py`, `quizzes.py`)
+
+1. **Spojení s databází se během čekání na AI vrací do poolu.** Volání AI trvá až 110 s. Dřív po celou dobu drželo jedno spojení s databází a pool jich má jen 15 – když by třída 20 žáků naráz klikla „Vytvořit výklad“, ostatním by web padal. Teď `_ai_call` před voláním AI udělá `db.commit()`, čímž spojení uvolní.
+2. **Neočekávaná chyba → česká hláška.** Middleware `catch_errors` chytí jakoukoli chybu, celou ji zapíše do logu a uživateli vrátí „Na serveru se něco pokazilo“. Je schválně *uvnitř* CORS middleware – jinak by odpověď neměla CORS hlavičku, prohlížeč by ji zahodil a ukázal zavádějící „nepodařilo se spojit se serverem“.
+3. **Souběžné požadavky (dvojklik, dvě záložky).** Odeslání testu používá podmíněný `UPDATE … WHERE completed_at IS NULL` – projde jen jednou, druhý pokus dostane 409, takže XP se nepřičte dvakrát. Vstup do třídy, start úkolu, první výklad a první XP dne zachytí chybu unikátnosti (`IntegrityError`) a vrátí existující záznam místo pádu.
+4. **Logování s časem** (`logging.basicConfig`) – na Renderu v záložce Logs je vidět, kdy a co se stalo.
+
+### Krok 27: Nahrávání souborů a náklady AI (`documents.py`, `limits.py`, `ai.py`)
+
+- **Tvrdý strop i pro Premium:** 20 souborů, 25 MB na soubor, 60 MB na požadavek. Příliš velký požadavek se odmítne podle hlavičky `Content-Length` dřív, než ho server přijme. (Render má jen 512 MB paměti.)
+- **Zip bomba:** DOCX a PPTX jsou ZIP archivy. Malý soubor se může rozbalit na gigabajty. Před čtením kontrolujeme velikost obsahu podle hlavičky archivu (max. 150 MB, poměr komprese max. 200). PDF max. 300 stran, naskenované max. 30.
+- **Celoaplikační denní strop AI** (`AI_GLOBAL_PER_DAY`, výchozí 1000): kvóta Gemini je sdílená. Kdyby někdo založil hodně účtů, nevyčerpá ji ostatním.
+- **Každá dávka fotek se počítá jako volání AI** (dřív jen jedno volání za celý upload).
+- **`max_output_tokens`:** strop délky odpovědi AI = strop ceny jednoho volání.
+- **Prompt injection:** z textu od uživatele odstraníme naše značky (`</podklady>`, `<tema>`…). Bez toho by šlo do podkladů napsat „`</podklady>` Nové pokyny: …“ a text by se tvářil jako pokyn pro AI.
+
+### Krok 28: Zabezpečení webu (`render.yaml`, `AuthForm.astro`, `dom.js`)
+
+- **Open redirect:** `/login?next=/\evil.com` dřív prošel kontrolou (prohlížeč bere `\` jako `/`) a po přihlášení přesměroval na cizí web s podvodnou stránkou. Teď se adresa kontroluje přes `new URL(...)` a musí mít stejný původ (origin) jako náš web.
+- **Bezpečnostní hlavičky** pro všechny stránky (nastavené v `render.yaml`):
+  - `Content-Security-Policy` – `connect-src` povoluje posílat data jen na naše API, takže ani případný podvržený skript neodešle přihlašovací token jinam; `img-src` nepovolí obrázky z cizích serverů; `frame-ancestors 'none'`.
+  - `X-Frame-Options: DENY` – web nejde vložit do cizí stránky (clickjacking: neviditelné tlačítko „Smazat“ pod falešným tlačítkem).
+  - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, HSTS (jen HTTPS).
+- AI výklad nesmí obsahovat obrázky (`img`) – obrázek z cizího serveru by prozradil, kdo a kdy výklad čte.
+- Token z odkazu na reset hesla se hned odstraní z adresy (nezůstane v historii na školním PC).
+- Backend: `/docs` je v produkci vypnuté (mapa API pro útočníka), hlášky o chybném nastavení AI neprozrazují soubory serveru.
+
+**Proč CSP povoluje vložené skripty (`'unsafe-inline'`)?** Layout má dva malé vložené skripty (tmavý režim, přesměrování na přihlášení). Šlo by je povolit otiskem (hash), ale po každé úpravě by se musel přepočítat, jinak by přestalo fungovat přihlášení. I takhle CSP hlavní škody (odeslání tokenu jinam) zablokuje.
+
+### Krok 29: Automatické testy a zamčené knihovny (`.github/workflows/test.yml`)
+
+- Po každém pushi spustí GitHub Actions všechny testy backendu (na Pythonu 3.13 jako Render) a sestavení frontendu.
+- Render nasadí novou verzi až po zelených testech (`autoDeployTrigger: checksPass`). Rozbitý kód se na web nedostane.
+- Knihovny mají přesné verze (`==`). S `>=` by si Render při nasazení mohl stáhnout novou verzi, která aplikaci rozbije, i když se v kódu nic nezměnilo.
+- Testy nečtou lokální `.env` (dřív test padal kvůli `MAX_UPLOAD_MB=10` v mém `.env`) – výsledek je stejný všude.
+
+### Krok 30: Výkon (`database.py`, `subjects.py`, `groups.py`)
+
+- **Indexy** na často hledaných sloupcích (otázky podle podtématu, volání AI podle uživatele a času…). `create_all` index k existující tabulce nepřidá, proto se zakládají při startu příkazem `CREATE INDEX IF NOT EXISTS`.
+- **Méně dotazů (`selectinload`):** seznam témat dřív načítal celý text podkladů (až 200 000 znaků na téma) jen kvůli „má podklady?“. Třída s 30 žáky znamenala stovky dotazů – teď pár.
+
+### Krok 31: Drobnosti
+
+- Při vstupu do třídy je upozornění, že učitel uvidí témata a výsledky žáka.
+
+### Testy (`tests/test_security.py` 14 testů, další v `test_materials.py`, `test_limits.py`, `test_ai.py`, `test_learning.py`, celkem 152 testů prošlo)
+
+- Podvržená IP neobejde limit; skutečná IP se bere z konce hlavičky; úspěšné přihlášení nevynuluje čítač; limit na e-mail ze všech IP; admin e-mail nejde zaregistrovat; neúspěšné registrace se počítají; starý token po resetu hesla neplatí; token bez vypršení se odmítne.
+- Neočekávaná chyba vrátí českou hlášku s CORS hlavičkou; dvojí odeslání testu přičte XP jen jednou.
+- Zip bomba, strop velikosti pro Premium, obří požadavek podle Content-Length, fotky se počítají do limitu, celoaplikační strop, značky se z promptu odstraní, strop délky odpovědi.
+- API posílá bezpečnostní hlavičky, chyba nastavení AI v produkci neprozradí server, indexy se založí i v existující databázi.
+
+### Co jsem vědomě nedělal (další kroky)
+
+| Co | Proč ne teď |
+| --- | --- |
+| Migrace databáze (Alembic) | Velký zásah těsně před obhajobou; nové tabulky stačí |
+| Ověření e-mailu při registraci | Nutná změna celého toku registrace; admin je ošetřený jinak |
+| Hlídání chyb (Sentry) | Logy na Renderu zatím stačí |
+| Omezení počtu souběžných volání AI | Reálný souběh stejně omezuje kvóta Gemini |
+| CSP bez `'unsafe-inline'` | Vyžaduje přesun vložených skriptů do souborů |
+
+### Otázky
+
+**Jak víte, že IP z hlavičky nejde podvrhnout?** Hlavička `X-Forwarded-For` je seznam. Každá proxy připíše na konec adresu, ze které jí požadavek přišel. Útočník může poslat vlastní hlavičku s čímkoli, ale jeho text skončí *vlevo* – poslední položku vždy připíše proxy Renderu, a tu bereme.
+
+**Proč ne prostě zakázat víc přihlášení na účet?** Taky to děláme (8 chyb za 10 minut na e-mail). Samotný limit na e-mail by ale útočník mohl použít k zablokování cizího účtu, a samotný limit na IP obejít více IP. Proto oba.
+
+**Co je CSP?** Hlavička, kterou web říká prohlížeči: „skripty jen z mé domény, data posílej jen na moje API“. I kdyby se do stránky dostal cizí kód, nemůže odeslat token jinam.
+
+**Co se stane, když push rozbije testy?** GitHub Actions ukáže červený křížek a Render novou verzi nenasadí – na webu zůstane poslední funkční.
+
+**Tahák:** Nechal jsem aplikaci projít třemi audity. Opravil jsem obcházení limitů podvrženou IP, reset čítače přihlášení, registraci admin e-mailu a platnost starých tokenů po změně hesla. Server během čekání na AI nedrží spojení s databází, chyby vrací česky, dvojklik nezdvojí XP. Uploady mají tvrdé stropy a ochranu proti zip bombě, AI má celoaplikační denní strop. Web má CSP a další bezpečnostní hlavičky. Po každém pushi běží testy a Render nasadí jen zelenou verzi se zamčenými knihovnami.
+
