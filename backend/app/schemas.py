@@ -216,7 +216,8 @@ class QuizOut(BaseModel):
 
 
 class SubmitIn(BaseModel):
-    answers: dict[int, int]  # {id otázky: index zvolené možnosti 0–3}
+    # {id otázky: index zvolené možnosti 0–3}; test má nejvýš pár desítek otázek
+    answers: dict[int, int] = Field(max_length=100)
 
 
 class FlashcardOut(BaseModel):

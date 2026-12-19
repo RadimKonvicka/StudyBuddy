@@ -37,6 +37,15 @@ def check_ai_limit(db: Session, user: User) -> None:
     now = utcnow()
     db.execute(delete(AiCall).where(AiCall.created_at < now - KEEP_FOR))  # úklid starých záznamů
 
+    # Pojistka pro celou aplikaci (sdílená kvóta Gemini): platí i pro Premium, jen admin ji nemá.
+    if not user.is_admin:
+        total = db.scalar(select(func.count()).select_from(AiCall).where(AiCall.created_at >= now - timedelta(days=1)))
+        if total >= settings.ai_global_per_day:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Aplikace dnes vyčerpala denní limit AI pro všechny uživatele. Zkus to prosím zítra.",
+            )
+
     # Admin a uživatelé s neomezeným přístupem limity nemají. Volání se jim ale zapíše taky,
     # aby admin v přehledu viděl, kolik kdo AI používá.
     if user.unlimited:

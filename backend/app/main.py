@@ -42,6 +42,19 @@ async def catch_errors(request: Request, call_next):
         )
 
 
+@app.middleware("http")
+async def limit_body_size(request: Request, call_next):
+    """Příliš velký požadavek odmítne hned podle hlavičky Content-Length – dřív, než ho server
+    celý přijme a uloží (jinak by jeden obří upload zahltil disk a paměť serveru)."""
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > settings.max_request_mb * 1024 * 1024:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": f"Požadavek je moc velký (max. {settings.max_request_mb} MB najednou)."},
+        )
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_list,

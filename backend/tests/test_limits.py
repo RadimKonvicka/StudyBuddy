@@ -102,3 +102,13 @@ def test_register_limit(client):
     )
     assert r.status_code == 429
     assert "moc pokusů o registraci" in r.json()["detail"]
+
+
+def test_celoaplikacni_denni_strop(client, fake_ai, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_global_per_day", 2)
+    ana = register(client, email="ana@example.com")
+    bob = register(client, email="bob@example.com", name="Bob")
+    assert client.post("/api/subjects", json={"title": "Téma 1", "level": ""}, headers=ana).status_code == 201
+    assert client.post("/api/subjects", json={"title": "Téma 2", "level": ""}, headers=bob).status_code == 201
+    r = client.post("/api/subjects", json={"title": "Téma 3", "level": ""}, headers=ana)
+    assert r.status_code == 429 and "pro všechny" in r.json()["detail"]

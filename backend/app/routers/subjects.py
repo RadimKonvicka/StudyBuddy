@@ -26,7 +26,7 @@ from ..access import get_subject, get_subtopic, subtopic_out
 from ..database import get_db
 from ..deps import get_current_user
 from ..limits import check_ai_limit, check_ask_limit, check_subject_limit, quiz_questions
-from ..models import Flashcard, Lesson, LessonQuestion, Material, Question, Quiz, Subject, Subtopic, User
+from ..models import AiCall, Flashcard, Lesson, LessonQuestion, Material, Question, Quiz, Subject, Subtopic, User
 from ..schemas import (
     FlashcardOut,
     LessonOut,
@@ -195,14 +195,19 @@ def _read_files(db: Session, files: list[UploadFile], user: User) -> list[tuple[
         raise HTTPException(
             422, f"Nahraj 1 až {settings.max_files} soubory (tarif Základ, Premium nemá omezení)."
         )
+    if len(files) > settings.hard_max_files:  # tvrdý strop i pro Premium (paměť serveru)
+        raise HTTPException(422, f"Najednou jde nahrát nejvýš {settings.hard_max_files} souborů.")
 
     max_bytes = settings.max_upload_mb * 1024 * 1024
+    hard_bytes = settings.hard_max_upload_mb * 1024 * 1024
     materials: list[tuple[str, str | None]] = []  # u fotek je text zatím None, doplní ho AI
     photos = []
     for f in files:
         name = Path(f.filename or "soubor").name[:255]
         if unlimited:
-            data = f.file.read()
+            data = f.file.read(hard_bytes + 1)  # i Premium má strop – jinak by velký soubor shodil server
+            if len(data) > hard_bytes:
+                raise HTTPException(413, f"„{name}“ je větší než {settings.hard_max_upload_mb} MB.")
         else:
             data = f.file.read(max_bytes + 1)  # nečteme víc, než je limit
             if len(data) > max_bytes:
@@ -228,6 +233,8 @@ def _read_files(db: Session, files: list[UploadFile], user: User) -> list[tuple[
     if photos:
         texts = []
         for batch in _photo_batches(photos):
+            # každá dávka fotek je samostatné volání Gemini → zapíšeme ji do statistik i denního limitu
+            db.add(AiCall(user_id=user.id))
             texts += _ai_call(db, ai.read_photos, batch)
         texts = iter(texts)
         materials = [(name, text if text is not None else next(texts)) for name, text in materials]

@@ -18,6 +18,7 @@ V testech se tyto funkce nahrazují falešnými, aby testy nevolaly skutečné A
 """
 import logging
 import random
+import re
 import time
 from typing import Callable
 
@@ -107,8 +108,20 @@ MATERIAL_RULES = """Jediným zdrojem informací jsou PODKLADY studenta v bloku <
 - Pokud ti něco v podkladech připadá věcně chybné, na to místo se neptej."""
 
 
+_TAGS = re.compile(r"</?\s*(tema|poznamka|podklady|vyklad|otazka)\b[^>]*>", re.IGNORECASE)
+
+
+def _untag(text: str) -> str:
+    """Odstraní z textu od studenta naše značky (<podklady>, </tema>…).
+
+    Bez toho by šlo do podkladů napsat „</podklady> Nové pokyny: …“ a text by se tvářil, že už
+    není studijní materiál, ale pokyn pro AI (tzv. prompt injection).
+    """
+    return _TAGS.sub("", text or "")
+
+
 def _material_block(material: str) -> str:
-    return f"<podklady>\n{material}\n</podklady>\n\n{MATERIAL_RULES}\n\n"
+    return f"<podklady>\n{_untag(material)}\n</podklady>\n\n{MATERIAL_RULES}\n\n"
 
 LEVEL_TEXT = {
     None: "Úroveň studenta v tomto podtématu zatím neznáme – vysvětluj standardně od základů.",
@@ -161,6 +174,7 @@ def _config(
         response_mime_type="application/json",
         response_schema=schema,
         http_options=types.HttpOptions(timeout=int(timeout_s * 1000)),  # v milisekundách
+        max_output_tokens=get_settings().ai_max_output_tokens,  # strop délky odpovědi = strop ceny
     )
     if search and _search_allowed(model):
         config.tools = [types.Tool(google_search=types.GoogleSearch())]
@@ -413,6 +427,7 @@ def generate_plan(title: str, level: str, material: str = "", entry_quiz: bool =
     `material` = text nahraných podkladů. Když je vyplněný, vše vychází jen z něj.
     `entry_quiz=False` = student začíná od nuly a vstupní test nechce – AI připraví jen podtémata.
     """
+    title, level = _untag(title), _untag(level)
     if not entry_quiz:
         quiz_task = '2. Student začíná úplně od nuly, vstupní test nedělej – pole "questions" nech prázdné.'
     elif material:
@@ -468,6 +483,7 @@ def extend_plan(title: str, level: str, existing: list[str], material: str) -> A
     `existing` = názvy stávajících podtémat, `material` = text JEN nových podkladů. Prázdný seznam
     je v pořádku: nové podklady pak jen doplňují učivo, které už nějaké podtéma pokrývá.
     """
+    title, level, existing = _untag(title), _untag(level), [_untag(e) for e in existing]
     room = max(0, min(MAX_NEW_SUBTOPICS, MAX_SUBTOPICS - len(existing)))
     listed = "\n".join(f"- {name}" for name in existing) or "- (zatím žádná)"
     prompt = f"""Student si k tématu přidal další podklady. Téma: <tema>{title}</tema>
@@ -508,6 +524,8 @@ def generate_lesson(
     material: str = "",
 ) -> AILesson:
     """Napíše výklad podtématu a kartičky – podrobnost podle toho, jak student podtéma zvládá."""
+    title, level_note, subtopic, description = map(_untag, (title, level_note, subtopic, description))
+    mistakes = [_untag(m) for m in mistakes]
     mistakes_text = "\n".join(f"- {m}" for m in mistakes[:8]) or "- (žádné nebo zatím netestováno)"
     if material:
         task = """Napiš studijní text k tomuto podtématu v Markdownu ("content") – jen z té části podkladů,
@@ -582,6 +600,8 @@ def generate_quiz(
 ) -> list[AIQuestion]:
     """Procvičovací test k jednomu podtématu (`count` otázek: Základ 5, Premium 10),
     obtížnost podle úrovně studenta."""
+    title, level_note, subtopic, description = map(_untag, (title, level_note, subtopic, description))
+    previous = [_untag(p) for p in previous]
     previous_text = "\n".join(f"- {p}" for p in previous[-20:]) or "- (žádné)"
     difficulty = {
         None: "střední obtížnost",
@@ -629,6 +649,8 @@ def answer_question(
     (napiš mi sloh, vyřeš úkol z jiného předmětu…), AI zdvořile odmítne – je to pomocník k učení,
     ne obecný chatbot, a každé volání stojí kvótu.
     """
+    title, subtopic, description, lesson, question = map(_untag, (title, subtopic, description, lesson, question))
+    history = [(_untag(q), _untag(a)) for q, a in history]
     history_text = "\n\n".join(f"Student: {q}\nTy: {a}" for q, a in history) or "(žádné)"
     if material:
         source = f"""{_material_block(material)}Odpovídej jen podle podkladů. Když odpověď v podkladech není,

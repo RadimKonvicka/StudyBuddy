@@ -44,6 +44,15 @@ class Settings(BaseSettings):
 
     max_text_chars: int = 200_000
 
+    # Tvrdé stropy pro VŠECHNY (i Premium) – chrání server (Render má 512 MB RAM) a kvótu AI.
+    hard_max_files: int = 20  # souborů najednou
+    hard_max_upload_mb: int = 25  # MB na jeden soubor
+    max_request_mb: int = 60  # celý požadavek; větší se odmítne podle Content-Length hned na začátku
+    ai_max_output_tokens: int = 16_384  # nejdelší odpověď AI (výklad s kartičkami má pár tisíc)
+    # Kolik volání AI smí udělat CELÁ aplikace za 24 h (všichni uživatelé dohromady, kromě admina).
+    # Pojistka, aby nikdo s více účty nevyčerpal sdílenou kvótu Gemini ostatním.
+    ai_global_per_day: int = 1000
+
     # Tarify: „Základ“ (každý uživatel) a „Premium“ (admin a ti, kterým ho admin dal – v DB
     # tabulka unlimited_access). Základ šetří kvótu AI hlavně na drahých věcech (velké podklady,
     # dlouhé testy, chat), ale učit se dá normálně. Premium nemá žádné z těchto omezení.

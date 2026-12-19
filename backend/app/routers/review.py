@@ -20,7 +20,7 @@ BATCH = 30  # kolik kartiček poslat najednou
 
 @router.get("/api/review", response_model=ReviewOut)
 def due_cards(
-    subject_id: list[int] = Query([]),
+    subject_id: list[int] = Query([], max_length=200),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

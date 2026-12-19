@@ -39,6 +39,12 @@ class ScannedPdf(DocumentError):
 
 # Méně znaků na stránku = naskenované PDF (na skenu bývá jen číslo stránky nebo hlavička).
 SCANNED_CHARS_PER_PAGE = 20
+MAX_PDF_PAGES = 300  # delší PDF (celá učebnice) by čtení zdrželo a stejně se nevejde do limitu textu
+MAX_SCANNED_PAGES = 30  # sken čte AI po stránkách jako fotky – drahé na kvótu
+# DOCX a PPTX jsou ZIP archivy. „Zip bomba“ = malý soubor, který se rozbalí na gigabajty a zahltí
+# paměť serveru. Před čtením proto zkontrolujeme velikost obsahu podle hlavičky archivu.
+MAX_UNZIPPED_BYTES = 150 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 200  # běžné dokumenty mají poměr komprese do ~20
 
 
 def _clean(text: str) -> str:
@@ -58,12 +64,31 @@ def _pdf(data: bytes) -> str:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             reader.decrypt("")  # PDF jen se „zámkem proti úpravám“ jde otevřít bez hesla
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise DocumentError(f"PDF má víc než {MAX_PDF_PAGES} stran. Nahraj jen kapitoly, které potřebuješ.")
         pages = [page.extract_text() or "" for page in reader.pages]
     except (PdfReadError, ValueError, KeyError, TypeError) as err:
         raise DocumentError("PDF soubor je poškozený nebo chráněný heslem.") from err
     if pages and sum(len(t.strip()) for t in pages) < SCANNED_CHARS_PER_PAGE * len(pages):
+        if len(pages) > MAX_SCANNED_PAGES:
+            raise DocumentError(
+                f"Naskenované PDF má víc než {MAX_SCANNED_PAGES} stran. Rozděl ho na menší části."
+            )
         raise ScannedPdf("PDF je naskenované – obsahuje jen obrázky stránek.")
     return "\n\n".join(f"[Strana {i}]\n{t}" for i, t in enumerate(pages, 1) if t.strip())
+
+
+def _check_zip(data: bytes) -> None:
+    """Ochrana proti zip bombě: zkontroluje obsah archivu dřív, než ho knihovna rozbalí do paměti."""
+    import zipfile
+
+    # poškozený archiv vyhodí BadZipFile → extract_text ho ohlásí jako „nepodařilo se přečíst“
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        items = archive.infolist()
+    total = sum(i.file_size for i in items)
+    packed = sum(i.compress_size for i in items) or 1
+    if total > MAX_UNZIPPED_BYTES or total / packed > MAX_COMPRESSION_RATIO:
+        raise DocumentError("Soubor je po rozbalení podezřele velký, nejde ho zpracovat.")
 
 
 def _docx(data: bytes) -> str:
@@ -132,8 +157,10 @@ def extract_text(filename: str, data: bytes) -> str:
         if ext == ".pdf":
             text = _pdf(data)
         elif ext == ".docx":
+            _check_zip(data)
             text = _docx(data)
         elif ext == ".pptx":
+            _check_zip(data)
             text = _pptx(data)
         else:
             text = _plain(data)

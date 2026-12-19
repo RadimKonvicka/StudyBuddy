@@ -398,3 +398,37 @@ def test_naskenovane_pdf_precte_ai(client, auth_headers, fake_ai, monkeypatch):
     assert sent == [("sken.pdf", "application/pdf")]
     assert r.json()["title"] == "sken"  # sken se jmenuje podle souboru, ne „Moje podklady z fotek“
     assert "=== Soubor: sken.pdf ===\n[Strana 1]" in fake_ai["plan_material"]
+
+
+# --- Ochrana serveru a kvóty AI -------------------------------------------------------------
+
+def test_zip_bomba_se_odmitne():
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", "a" * 20_000_000)  # 20 MB nul se zabalí na pár kB
+    with pytest.raises(DocumentError, match="podezřele velký"):
+        extract_text("bomba.docx", buf.getvalue())
+
+
+def test_premium_ma_tvrdy_strop_velikosti(client, admin, fake_ai, monkeypatch):
+    monkeypatch.setattr(get_settings(), "hard_max_upload_mb", 1)
+    r = upload(client, admin, [("velky.txt", b"a" * (1024 * 1024 + 10), "text/plain")])
+    assert r.status_code == 413
+
+
+def test_obri_pozadavek_odmitnut_podle_content_length(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(get_settings(), "max_request_mb", 1)
+    r = upload(client, auth_headers, [("a.txt", b"a" * (2 * 1024 * 1024), "text/plain")])
+    assert r.status_code == 413 and "moc velký" in r.json()["detail"]
+
+
+def test_fotky_se_pocitaji_do_limitu_ai(client, auth_headers, fake_ai, monkeypatch, db_session_factory):
+    from app.models import AiCall
+
+    monkeypatch.setattr(ai, "read_photos", lambda batch: [NOTES for _ in batch])
+    r = upload(client, auth_headers, [("a.jpg", b"jpeg", "image/jpeg")])
+    assert r.status_code == 201, r.text
+    with db_session_factory() as db:
+        assert db.query(AiCall).count() == 2  # založení tématu + jedna dávka fotek
