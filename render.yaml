@@ -36,6 +36,32 @@ services:
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
+    # Bezpečnostní hlavičky pro všechny stránky webu:
+    # - CSP: odkud smí stránka načítat skripty, obrázky a kam smí posílat data. connect-src = jen naše
+    #   API, takže ani případný podvržený skript neodešle přihlašovací token jinam. img-src bez cizích
+    #   serverů (žádné sledovací pixely). Vložené skripty (téma, přesměrování na přihlášení) zatím povolené.
+    # - frame-ancestors / X-Frame-Options: web nejde vložit do cizí stránky (ochrana proti clickjackingu).
+    # - Referrer-Policy: odkaz pro reset hesla se nepošle cizímu webu v hlavičce Referer.
+    # - HSTS: prohlížeč bude web otevírat jen přes HTTPS.
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://studybuddy-maturita-api.onrender.com; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000
+      - path: /*
+        name: Permissions-Policy
+        value: "geolocation=(), microphone=(), payment=()"
     envVars:
       - key: PUBLIC_API_URL
         value: https://studybuddy-maturita-api.onrender.com

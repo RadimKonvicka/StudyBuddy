@@ -35,6 +35,8 @@ import Layout from "../layouts/Layout.astro";
   const errorEl = document.getElementById("reset-error");
   const submitBtn = document.getElementById("reset-submit");
   const token = new URLSearchParams(location.search).get("token");
+  // token hned odstranime z adresy, aby nezustal v historii prohlizece (napr. na skolnim PC)
+  if (token) history.replaceState(null, "", "/reset");
 
   if (!token) {
     errorEl.textContent = "V odkazu chybí kód. Otevři odkaz z e-mailu znovu, nebo si nech poslat nový.";

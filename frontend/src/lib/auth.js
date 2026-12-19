@@ -31,6 +31,7 @@ export function clearSession() {
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    localStorage.removeItem("sb_review_subjects"); // vyber temat u opakovani (na sdilenem PC)
   } catch {}
 }
 

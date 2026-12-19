@@ -18,7 +18,8 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 /** Markdown z AI → HTML, vždy vyčištěné DOMPurify (odstraní <script>, onclick=… apod.). */
 export const md = (text) =>
   DOMPurify.sanitize(marked.parse(String(text ?? ""), { gfm: true, breaks: false }), {
-    FORBID_TAGS: ["style", "iframe", "form", "input"],
+    // img: obrazek z ciziho serveru (podvrzeny v podkladech) by prozradil, kdo a kdy vyklad cte
+    FORBID_TAGS: ["style", "iframe", "form", "input", "img"],
     FORBID_ATTR: ["style"],
   });
 

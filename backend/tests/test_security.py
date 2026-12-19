@@ -103,3 +103,20 @@ def test_neosetrena_chyba_vrati_ceskou_hlasku_s_cors(client, monkeypatch):
     assert "Na serveru se něco pokazilo" in r.json()["detail"]
     # bez CORS hlavičky by prohlížeč odpověď zahodil a ukázal „nepodařilo se spojit se serverem“
     assert r.headers["access-control-allow-origin"] == "http://localhost:4321"
+
+
+# --- Zabezpečení API ------------------------------------------------------------------------
+
+def test_api_posila_bezpecnostni_hlavicky(client):
+    r = client.get("/api/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+
+
+def test_chyba_nastaveni_ai_v_produkci_neprozradi_server(monkeypatch):
+    from app import ai
+
+    monkeypatch.setattr(get_settings(), "environment", "production")
+    err = ai._setup_error("AI není nastavená.", "Doplň GEMINI_API_KEY do backend/.env.")
+    assert "GEMINI_API_KEY" not in err.message and ".env" not in err.message
+    assert "správci" in err.message

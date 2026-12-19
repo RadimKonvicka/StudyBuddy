@@ -46,10 +46,14 @@ const isReg = mode === "register";
   const submitBtn = document.getElementById("auth-submit");
   const mode = form.dataset.mode;
 
-  // po prihlaseni vratit uzivatele tam, kde byl (jen adresy z nasi stranky)
+  // po prihlaseni vratit uzivatele tam, kde byl – jen na adresy z nasi stranky. Kontrola pres URL:
+  // prohlizec bere "\" jako "/" a tabulatory zahodi, takze "/\evil.com" by jinak vedlo na cizi web.
   function nextUrl() {
     const next = new URLSearchParams(location.search).get("next") || "/";
-    if (next.startsWith("/") && !next.startsWith("//")) return next;
+    try {
+      const url = new URL(next, location.origin);
+      if (url.origin === location.origin) return url.pathname + url.search + url.hash;
+    } catch {}
     return "/";
   }
 

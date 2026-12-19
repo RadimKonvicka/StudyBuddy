@@ -203,11 +203,20 @@ def _wait(attempt: int, deadline: float) -> None:
         _sleep(delay)
 
 
+def _setup_error(message: str, hint: str, fallback: bool = True) -> AIError:
+    """Chyba nastavení serveru (klíč, model). Technická nápověda jde do logu; uživatel ji uvidí
+    jen při vývoji – v produkci by prozrazovala, jak je server nastavený."""
+    log.error("%s %s", message, hint)
+    if get_settings().environment == "production":
+        return AIError(f"{message} Dej prosím vědět správci aplikace.", 503, fallback=fallback)
+    return AIError(f"{message} {hint}", 503, fallback=fallback)
+
+
 def _api_error(err: genai_errors.APIError, model: str) -> AIError:
     """Převede chybu z Google API na českou hlášku pro uživatele."""
     text = str(err.message or "").lower()
     if err.code in (401, 403) or (err.code == 400 and "api key" in text):
-        return AIError("Gemini odmítl API klíč. Zkontroluj GEMINI_API_KEY v backend/.env.", 503, fallback=False)
+        return _setup_error("AI odmítla API klíč.", "Zkontroluj GEMINI_API_KEY v backend/.env.", fallback=False)
     if _daily_quota(err):
         return AIError(
             "Denní kvóta AI pro celou aplikaci je teď vyčerpaná (bezplatný tarif Googlu). "
@@ -218,7 +227,7 @@ def _api_error(err: genai_errors.APIError, model: str) -> AIError:
     if err.code in RETRY_CODES:
         return AIError("AI je teď přetížená. Zkus to prosím za chvíli znovu.", 503)
     if err.code == 404:
-        return AIError(f"AI model „{model}“ není dostupný. Zkontroluj GEMINI_MODEL v backend/.env.", 503)
+        return _setup_error(f"AI model „{model}“ není dostupný.", "Zkontroluj GEMINI_MODEL v backend/.env.")
     return AIError("AI požadavek odmítla. Zkus to prosím znovu.", 502)
 
 
@@ -324,9 +333,7 @@ def _generate(
     """
     settings = get_settings()
     if not settings.gemini_api_key:
-        raise AIError(
-            "AI není nastavená: doplň GEMINI_API_KEY do souboru backend/.env a restartuj backend.", 503
-        )
+        raise _setup_error("AI není nastavená.", "Doplň GEMINI_API_KEY do souboru backend/.env a restartuj backend.")
 
     client = genai.Client(api_key=settings.gemini_api_key)
     deadline = time.monotonic() + settings.ai_total_timeout

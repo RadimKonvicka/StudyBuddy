@@ -24,7 +24,16 @@ log = logging.getLogger("studybuddy")
 # Vytvoří chybějící tabulky (pro maturitní projekt stačí; při změně schématu smaž lokální DB).
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="StudyBuddy API", version="2.0.0")
+# Interaktivní dokumentace (/docs) jen při vývoji – na veřejném serveru by útočníkovi ukazovala
+# mapu všech endpointů a parametrů.
+_docs = settings.environment != "production"
+app = FastAPI(
+    title="StudyBuddy API",
+    version="2.0.0",
+    docs_url="/docs" if _docs else None,
+    redoc_url="/redoc" if _docs else None,
+    openapi_url="/openapi.json" if _docs else None,
+)
 
 
 # Pořadí middleware: přidaný DŘÍV je VNITŘNÍ. Chytač chyb je proto přidaný před CORS, aby i odpověď
@@ -33,13 +42,18 @@ app = FastAPI(title="StudyBuddy API", version="2.0.0")
 @app.middleware("http")
 async def catch_errors(request: Request, call_next):
     try:
-        return await call_next(request)
+        response = await call_next(request)
     except Exception:
         log.exception("Neošetřená chyba: %s %s", request.method, request.url.path)  # celý výpis do logu
         return JSONResponse(
             status_code=500,
             content={"detail": "Na serveru se něco pokazilo. Zkus to prosím znovu za chvíli."},
         )
+    # API vrací jen JSON: prohlížeč nesmí hádat jiný typ obsahu a odpověď nesmí být v rámečku cizí stránky.
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @app.middleware("http")
