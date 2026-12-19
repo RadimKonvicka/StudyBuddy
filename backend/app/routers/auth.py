@@ -46,26 +46,39 @@ FORGOT_MESSAGE = (
 )
 
 
-def _is_public(ip: str) -> bool:
+# Veřejně zveřejněné rozsahy adres Cloudflaru (https://www.cloudflare.com/ips/). Render posílá
+# provoz přes Cloudflare, takže jeho servery jsou v hlavičce X-Forwarded-For jako jeden z mezikroků.
+CLOUDFLARE = [ipaddress.ip_network(n) for n in (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+    "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+    "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+    "2a06:98c0::/29", "2c0f:f248::/32",
+)]
+
+
+def _is_proxy(ip: str) -> bool:
+    """Mezikrok na cestě k nám: vnitřní adresa Renderu (10.x.x.x…) nebo server Cloudflaru."""
     try:
-        return ipaddress.ip_address(ip).is_global
+        addr = ipaddress.ip_address(ip)
     except ValueError:  # nesmysl místo adresy
         return False
+    return not addr.is_global or any(addr in net for net in CLOUDFLARE)
 
 
 def _client_key(request: Request) -> str:
     """IP adresa uživatele pro limity pokusů.
 
-    Na Renderu stojí před serverem několik proxy, takže `request.client` je adresa proxy. Každá
-    proxy připíše na KONEC hlavičky X-Forwarded-For adresu, odkud jí požadavek přišel: vstupní
-    proxy Renderu skutečnou veřejnou IP uživatele, vnitřní proxy svoje vnitřní adresy (10.x.x.x).
-    Procházíme proto hlavičku odzadu, vnitřní adresy přeskočíme a vezmeme první veřejnou.
-    Položky víc vlevo může poslat kdokoli (podvrhnout) – k těm se nikdy nedostaneme, protože
-    skutečná IP uživatele stojí vždy napravo od nich. Bez hlavičky (lokálně) = přímá IP.
+    Požadavek jde přes několik proxy: uživatel → Cloudflare → vnitřní proxy Renderu → náš server.
+    Každá proxy připíše na KONEC hlavičky X-Forwarded-For adresu, odkud jí požadavek přišel, např.
+    „91.225.86.63, 172.71.15.134, 10.29.28.37“ (uživatel, Cloudflare, Render). Procházíme ji proto
+    odzadu, adresy proxy přeskočíme a vezmeme první další – skutečnou IP uživatele. Položky víc
+    vlevo může poslat kdokoli (podvrhnout), ale k těm se nedostaneme: skutečnou IP připíše Cloudflare
+    vždy napravo od nich. Bez hlavičky (lokálně) = přímá IP.
     """
     forwarded = [ip.strip() for ip in request.headers.get("x-forwarded-for", "").split(",") if ip.strip()]
     for ip in reversed(forwarded):
-        if _is_public(ip):
+        if not _is_proxy(ip):
             return ip
     if forwarded:  # samé vnitřní adresy (např. testy v místní síti) – vezmeme poslední
         return forwarded[-1]

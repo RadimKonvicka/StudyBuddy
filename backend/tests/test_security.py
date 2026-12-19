@@ -31,8 +31,12 @@ def test_skutecna_ip_z_konce_hlavicky(client):
 
     req = Request({"type": "http", "headers": [(b"x-forwarded-for", b"1.1.1.1, 2.2.2.2")], "client": ("9.9.9.9", 1)})
     assert auth_router._client_key(req) == "2.2.2.2"
-    # jako na Renderu: podvržená adresa, skutečná IP uživatele, vnitřní proxy Renderu (10.x)
-    chain = b"8.8.8.8, 91.225.86.63, 10.29.118.224"
+    # skutečná hlavička z Renderu: uživatel, Cloudflare, vnitřní proxy Renderu (10.x)
+    chain = b"91.225.86.63, 172.71.15.134, 10.29.28.37"
+    req = Request({"type": "http", "headers": [(b"x-forwarded-for", chain)], "client": ("10.0.0.1", 1)})
+    assert auth_router._client_key(req) == "91.225.86.63"
+    # útočník přidá vlastní adresu na začátek – nic se nezmění
+    chain = b"8.8.8.8, 91.225.86.63, 172.71.15.134, 10.29.28.37"
     req = Request({"type": "http", "headers": [(b"x-forwarded-for", chain)], "client": ("10.0.0.1", 1)})
     assert auth_router._client_key(req) == "91.225.86.63"
     req = Request({"type": "http", "headers": [], "client": ("9.9.9.9", 1)})

@@ -709,7 +709,7 @@ Navíc `POST /api/admin/unlimited` s tělem `{"email": …}`: admin napíše e-m
 
 | Problém | Jak by ho útočník zneužil | Oprava |
 | --- | --- | --- |
-| Server věřil IP z hlavičky `X-Forwarded-For` celé | Pošle pokaždé jinou vymyšlenou IP a obejde limit pokusů o heslo, registrací i e-mailů | Hlavičku procházíme odzadu, vnitřní adresy proxy Renderu (10.x.x.x) přeskočíme a vezmeme první veřejnou – tu připíše vstupní proxy Renderu a podvrhnout ji nejde (`_client_key`) |
+| Server věřil IP z hlavičky `X-Forwarded-For` celé | Pošle pokaždé jinou vymyšlenou IP a obejde limit pokusů o heslo, registrací i e-mailů | Hlavičku procházíme odzadu, adresy proxy (vnitřní 10.x.x.x Renderu a servery Cloudflaru) přeskočíme a vezmeme první další – tu připíše Cloudflare a podvrhnout ji nejde (`_client_key`) |
 | Úspěšné přihlášení vynulovalo čítač chyb celé IP | 7× zkusí cizí heslo → přihlásí se do svého účtu → znovu 7× … donekonečna | Čítač zvlášť na IP a zvlášť na e-mail; úspěch maže jen čítač svého e-mailu |
 | Admin = e-mail v `ADMIN_EMAILS`, ale e-mail se při registraci neověřuje | Zaregistruje adresu ze seznamu, která ještě nemá účet, a je adminem | Registrace e-mailu ze seznamu se odmítne; admin se nejdřív zaregistruje, pak se přidá do seznamu |
 | Po změně hesla platila stará přihlášení 7 dní | Ukradený token funguje dál i po resetu hesla | Nová tabulka `token_resets` s časem; token vydaný dřív server odmítne |
@@ -719,7 +719,7 @@ Navíc `jwt.decode` vyžaduje v tokenu `sub`, `iat` a `exp` – nejde podstrčit
 
 **Proč nová tabulka a ne sloupec u uživatele?** Na Neonu nemáme migrace a `create_all` sloupce do existující tabulky nepřidá – nová tabulka se ale vytvoří sama.
 
-**Ověření online:** na stránce `/admin` je řádek „Tvoje IP podle serveru“. Musí sedět s tvou skutečnou IP (např. podle whatismyip.com). Při prvním ověření ukazoval `10.29.118.224` – vnitřní adresu sítě Renderu, protože Render má před backendem víc proxy. Proto se vnitřní adresy přeskakují. Kdyby to zůstalo, sdíleli by všichni uživatelé jeden limit pokusů.
+**Ověření online:** na stránce `/admin` je řádek „Tvoje IP podle serveru“. Musí sedět s tvou skutečnou IP (např. podle whatismyip.com). Při prvním ověření ukazoval `10.29.118.224` – vnitřní adresu sítě Renderu, protože Render má před backendem víc proxy. Po přeskočení vnitřních adres ukazoval `172.71.15.134` – server Cloudflaru, přes který Render posílá provoz. Skutečná hlavička je `91.225.86.63, 172.71.15.134, 10.29.28.37` (uživatel, Cloudflare, Render), proto se přeskakují i veřejně zveřejněné rozsahy Cloudflaru. Kdyby to zůstalo, sdíleli by všichni uživatelé jeden limit pokusů.
 
 ### Krok 26: Spolehlivost serveru (`subjects.py`, `main.py`, `quizzes.py`)
 
@@ -785,7 +785,7 @@ Navíc `jwt.decode` vyžaduje v tokenu `sub`, `iat` a `exp` – nejde podstrčit
 
 ### Otázky
 
-**Jak víte, že IP z hlavičky nejde podvrhnout?** Hlavička `X-Forwarded-For` je seznam. Každá proxy připíše na konec adresu, ze které jí požadavek přišel. Útočník může poslat vlastní hlavičku s čímkoli, ale jeho text skončí *vlevo* – napravo od něj vždy připíše skutečnou IP vstupní proxy Renderu. Odzadu přeskočíme jen vnitřní adresy proxy (10.x.x.x) a vezmeme první veřejnou – k textu útočníka se nikdy nedostaneme.
+**Jak víte, že IP z hlavičky nejde podvrhnout?** Hlavička `X-Forwarded-For` je seznam. Každá proxy připíše na konec adresu, ze které jí požadavek přišel. Útočník může poslat vlastní hlavičku s čímkoli, ale jeho text skončí *vlevo* – napravo od něj vždy připíše skutečnou IP vstupní proxy Renderu. Odzadu přeskočíme jen adresy proxy (vnitřní 10.x.x.x Renderu a servery Cloudflaru) a vezmeme první další – k textu útočníka se nikdy nedostaneme.
 
 **Proč ne prostě zakázat víc přihlášení na účet?** Taky to děláme (8 chyb za 10 minut na e-mail). Samotný limit na e-mail by ale útočník mohl použít k zablokování cizího účtu, a samotný limit na IP obejít více IP. Proto oba.
 
